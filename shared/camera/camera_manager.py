@@ -7,6 +7,7 @@ modules from independently opening or contesting the hardware camera device.
 from __future__ import annotations
 
 import logging
+import json
 import os
 import sys
 import threading
@@ -14,6 +15,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 import cv2
 import numpy as np
@@ -28,7 +30,7 @@ except ImportError:
     QThread = object
     pyqtSignal = lambda *args: None
 
-from shared.config import CAMERA_INDEX, FRAME_HEIGHT, FRAME_WIDTH
+from shared.config import CAMERA_INDEX, FRAME_HEIGHT, FRAME_WIDTH, SHARED_DATA_DIR
 
 logger = logging.getLogger("CameraManager")
 
@@ -52,6 +54,10 @@ class CameraManager(QThread if QT_AVAILABLE else object):
         if QT_AVAILABLE:
             super().__init__()
         self.camera_index = camera_index
+        self.camera_source: int | str = self._load_saved_source(camera_index)
+        self._source_lock = threading.Lock()
+        self._requested_source: int | str | None = None
+        self._retry_after = 0.0
         self._running = False
         self._paused = False
         self._cap: Optional[cv2.VideoCapture] = None
@@ -73,6 +79,94 @@ class CameraManager(QThread if QT_AVAILABLE else object):
             if cls._instance is None:
                 cls._instance = CameraManager(camera_index=camera_index)
             return cls._instance
+
+    @staticmethod
+    def _source_settings_path() -> Path:
+        return SHARED_DATA_DIR / "camera_settings.json"
+
+    @staticmethod
+    def _source_description(source: int | str) -> str:
+        if isinstance(source, int):
+            return f"camera index {source}"
+        if Path(source).is_file():
+            return "video file"
+        scheme = urlsplit(source).scheme.lower()
+        return "network stream" if scheme in ("rtsp", "http", "https", "mjpeg") else "camera source"
+
+    @classmethod
+    def _load_saved_source(cls, default: int) -> int | str:
+        try:
+            value = json.loads(cls._source_settings_path().read_text(encoding="utf-8")).get("source", default)
+            return value if isinstance(value, (int, str)) else default
+        except Exception:
+            return default
+
+    @staticmethod
+    def list_available_cameras(max_index: int = 6) -> list[int]:
+        """Return local camera indices that can produce a frame."""
+        found = []
+        for index in range(max(0, int(max_index)) + 1):
+            cap = None
+            try:
+                cap = cv2.VideoCapture(index, cv2.CAP_DSHOW) if sys.platform == "win32" else cv2.VideoCapture(index)
+                if cap.isOpened():
+                    ok, frame = cap.read()
+                    if ok and frame is not None and frame.size:
+                        found.append(index)
+            except Exception:
+                pass
+            finally:
+                if cap is not None:
+                    cap.release()
+        return found
+
+    def switch_camera_source(self, source: int | str) -> bool:
+        """Queue a local, network, or video-file source switch on the capture thread."""
+        if not isinstance(source, (int, str)) or (isinstance(source, str) and not source.strip()):
+            return False
+        source = source if isinstance(source, int) else source.strip()
+        try:
+            persist = True
+            if isinstance(source, str):
+                parsed = urlsplit(source)
+                persist = not (parsed.scheme.lower() in ("rtsp", "http", "https") and parsed.username is not None)
+            if persist:
+                self._source_settings_path().parent.mkdir(parents=True, exist_ok=True)
+                self._source_settings_path().write_text(json.dumps({"source": source}, ensure_ascii=False, indent=2), encoding="utf-8")
+            else:
+                logger.info("Network camera credentials are kept for this session only")
+        except Exception as exc:
+            logger.warning("Could not persist camera source: %s", exc)
+        with self._source_lock:
+            self._requested_source = source
+        if not self._running:
+            self.camera_source = source
+            self.camera_index = source if isinstance(source, int) else -1
+        return True
+
+    def _open_source(self, source: int | str):
+        try:
+            if isinstance(source, int):
+                cap = cv2.VideoCapture(source, cv2.CAP_DSHOW) if sys.platform == "win32" else cv2.VideoCapture(source)
+            else:
+                cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG)
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            if cap.isOpened():
+                self._cap = cap
+                if isinstance(source, str) and Path(source).is_file():
+                    source_fps = cap.get(cv2.CAP_PROP_FPS)
+                    self._fps = max(1.0, min(60.0, source_fps if source_fps and source_fps > 0 else 25.0))
+                else:
+                    self._fps = 30.0
+                self._is_hardware_available = True
+                logger.info("Opened %s", self._source_description(source))
+                return True
+            cap.release()
+        except Exception as exc:
+            logger.warning("Could not open %s (%s)", self._source_description(source), type(exc).__name__)
+        self._cap = None
+        self._is_hardware_available = False
+        return False
 
     def set_mode(self, mode: str) -> None:
         """Switch active operational mode ('monitor' or 'rehabilitation')."""
@@ -192,69 +286,67 @@ class CameraManager(QThread if QT_AVAILABLE else object):
 
     def run(self) -> None:
         """Main camera acquisition loop running in dedicated thread."""
+        with self._source_lock:
+            source = self.camera_source
         simulate_requested = (
             os.environ.get("AI_CARE_SIMULATE_CAMERA") == "1"
             or os.environ.get("AI_CARE_TEST_MODE") == "1"
-            or self.camera_index < 0
+            or (isinstance(source, int) and source < 0)
         )
         if not simulate_requested:
-            try:
-                # DirectShow (CAP_DSHOW) on Windows is vastly more reliable and avoids MSMF initialization hangs/locks
-                backends = [cv2.CAP_DSHOW, cv2.CAP_ANY] if sys.platform == "win32" else [cv2.CAP_ANY]
-                indices = [self.camera_index]
-                for alt_idx in (0, 1, 2):
-                    if alt_idx not in indices:
-                        indices.append(alt_idx)
-
-                opened = False
-                for c_idx in indices:
-                    for b_api in backends:
-                        try:
-                            cap = cv2.VideoCapture(c_idx, b_api) if b_api != cv2.CAP_ANY else cv2.VideoCapture(c_idx)
-                            if cap.isOpened():
-                                ret, test_f = cap.read()
-                                if ret and test_f is not None and test_f.size > 0:
-                                    self._cap = cap
-                                    self.camera_index = c_idx
-                                    self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, FRAME_WIDTH)
-                                    self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, FRAME_HEIGHT)
-                                    self._is_hardware_available = True
-                                    logger.info("Successfully opened physical camera at index %s (backend %s)", c_idx, b_api)
-                                    opened = True
-                                    break
-                                else:
-                                    cap.release()
-                            else:
-                                cap.release()
-                        except Exception as e_c:
-                            logger.debug("Failed opening camera idx %s backend %s: %s", c_idx, b_api, e_c)
-                    if opened:
-                        break
-
-                if not opened:
-                    self._is_hardware_available = False
-                    logger.warning("Hardware camera not found at indices %s. Running in Simulation Mode.", indices)
-            except Exception as e:
-                self._is_hardware_available = False
-                logger.warning("Camera open error: %s. Using simulated feed.", e)
+            if not self._open_source(source):
+                if isinstance(source, int) and source >= 0:
+                    for candidate in self.list_available_cameras(6):
+                        if candidate != source and self._open_source(candidate):
+                            source = self.camera_source = candidate
+                            self.camera_index = candidate
+                            break
+                self._retry_after = time.monotonic() + 2.0
+                if not self._is_hardware_available:
+                    logger.warning("Camera source unavailable; capture will retry and use simulation meanwhile")
         else:
             self._is_hardware_available = False
             logger.info("Running in Simulation Camera Mode (test/simulation requested).")
 
         while self._running:
+            with self._source_lock:
+                requested = self._requested_source
+                self._requested_source = None
+            if requested is not None:
+                if self._cap is not None:
+                    self._cap.release()
+                self._cap = None
+                self._is_hardware_available = False
+                self.camera_source = source = requested
+                simulate_requested = isinstance(source, int) and source < 0
+                if not simulate_requested:
+                    if not self._open_source(source):
+                        self._retry_after = time.monotonic() + 2.0
             if self._paused:
                 time.sleep(0.05)
                 continue
 
             raw_frame: Optional[np.ndarray] = None
             capture_valid = False
+            if not simulate_requested and not self._is_hardware_available and time.monotonic() >= self._retry_after:
+                self._open_source(source)
+                self._retry_after = time.monotonic() + 2.0
             if self._is_hardware_available and self._cap is not None:
                 ret, frame = self._cap.read()
+                if (not ret or frame is None or frame.size == 0) and isinstance(source, str) and Path(source).is_file():
+                    self._cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    ret, frame = self._cap.read()
                 if ret and frame is not None and frame.size > 0:
                     raw_frame = frame
                     capture_valid = True
                 else:
                     raw_frame = self._generate_simulated_frame()
+                    capture_valid = False
+                    if isinstance(source, str) and not Path(source).is_file():
+                        self._is_hardware_available = False
+                        self._cap.release()
+                        self._cap = None
+                        self._retry_after = time.monotonic() + 2.0
             else:
                 raw_frame = self._generate_simulated_frame()
 

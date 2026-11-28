@@ -3,6 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#367B8D">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="AI Care">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/assets/aicare-icon.svg">
   <title>Cổng Quản Trị Viên — Quản Lý Tài Khoản Bác Sĩ, Người Già & Người Nhà</title>
   <style>
     :root {
@@ -515,6 +521,10 @@
           <span>👨‍👩‍👧‍👦</span> <strong>BẢNG 2: NGƯỜI NHÀ & NGƯỜI GIÀ</strong>
           <span class="tab-counter" id="badgeFamilyCount">0</span>
         </button>
+        <button class="main-tab-btn" id="tabBtnAccounts" onclick="switchMainTab('accounts')">
+          <span>🔑</span> <strong>TẤT CẢ TÀI KHOẢN</strong>
+          <span class="tab-counter" id="badgeAccountCount">0</span>
+        </button>
       </div>
 
       <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px;">
@@ -661,6 +671,21 @@
               </td>
             </tr>
           </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" id="accountsSection" style="display:none;">
+      <div class="card-header-bar">
+        <div class="card-title-group">
+          <h2>🔑 Tất cả tài khoản</h2>
+          <p>Mật khẩu được lưu bằng hash một chiều nên không thể xem lại. Quản trị viên có thể đặt lại mật khẩu và gửi thông tin tạm qua kênh riêng.</p>
+        </div>
+        <button class="btn-secondary" onclick="loadAllAccounts()">🔄 Tải lại</button>
+      </div>
+      <div class="table-responsive">
+        <table><thead><tr><th>Email đăng nhập</th><th>Họ tên</th><th>Vai trò</th><th>Trạng thái</th><th>Mật khẩu</th><th>Thao tác</th></tr></thead>
+          <tbody id="accountsTableBody"><tr><td colspan="6">Đang tải danh sách tài khoản...</td></tr></tbody>
         </table>
       </div>
     </div>
@@ -1192,6 +1217,7 @@
     let allDoctors = [];
     let allPatients = [];
     let allCaregivers = [];
+    let allAccounts = [];
     let allPatientCaregivers = [];
     let currentViewMode = localStorage.getItem("admin_view_mode") || "tabs";
     let activeMainTab = localStorage.getItem("admin_tab") || "doctors";
@@ -1263,8 +1289,10 @@
         }
         document.getElementById("doctorsSection").style.display = "block";
         document.getElementById("familySection").style.display = "block";
+        document.getElementById("accountsSection").style.display = "none";
         document.getElementById("tabBtnDoctors").classList.add("active");
         document.getElementById("tabBtnFamily").classList.add("active");
+        document.getElementById("tabBtnAccounts").classList.remove("active");
       } else {
         if (dualBtn) {
           dualBtn.style.background = "transparent";
@@ -1301,8 +1329,37 @@
       }
       document.getElementById("tabBtnDoctors").classList.toggle("active", tab === "doctors");
       document.getElementById("tabBtnFamily").classList.toggle("active", tab === "family");
+      document.getElementById("tabBtnAccounts").classList.toggle("active", tab === "accounts");
       document.getElementById("doctorsSection").style.display = tab === "doctors" ? "block" : "none";
       document.getElementById("familySection").style.display = tab === "family" ? "block" : "none";
+      document.getElementById("accountsSection").style.display = tab === "accounts" ? "block" : "none";
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch]));
+    }
+
+    async function loadAllAccounts() {
+      const result = await apiCall("/api/admin/users");
+      if (!result || !result.users) return;
+      allAccounts = result.users;
+      document.getElementById("badgeAccountCount").innerText = allAccounts.length;
+      const body = document.getElementById("accountsTableBody");
+      body.innerHTML = allAccounts.map(user => `<tr>
+        <td>${escapeHtml(user.email || "")}</td><td>${escapeHtml(user.full_name || "")}</td>
+        <td>${escapeHtml(user.role || "")}</td><td>${Number(user.is_active) ? "🟢 Hoạt động" : "🔒 Đã khóa"}</td>
+        <td>🔒 Được bảo vệ</td><td><button class="btn-secondary" onclick="resetAccountPassword('${encodeURIComponent(user.user_id)}')">🔑 Đặt lại mật khẩu</button></td>
+      </tr>`).join("") || '<tr><td colspan="6">Chưa có tài khoản.</td></tr>';
+    }
+
+    async function resetAccountPassword(encodedId) {
+      const userId = decodeURIComponent(encodedId);
+      const password = prompt("Nhập mật khẩu tạm mới (tối thiểu 12 ký tự). Hãy gửi cho chủ tài khoản qua kênh riêng:");
+      if (password === null) return;
+      if (password.length < 12) { showToast("Mật khẩu mới cần có ít nhất 12 ký tự.", "danger"); return; }
+      const result = await apiCall(`/api/admin/users/${encodeURIComponent(userId)}/reset-password`, "POST", {new_password: password});
+      if (result && result.status === "password_reset") showToast(result.message, "success");
+      else showToast(result?.error || "Không thể đặt lại mật khẩu.", "danger");
     }
 
     // SYNCHRONIZATION ACTION
@@ -1466,6 +1523,7 @@
       if (linkRes && linkRes.patient_caregivers) {
         allPatientCaregivers = linkRes.patient_caregivers;
       }
+      await loadAllAccounts();
 
       // Update counters
       document.getElementById("badgeFamilyCount").innerText = allPatients.length + allCaregivers.length;
@@ -2382,5 +2440,7 @@
       checkAuth();
     });
   </script>
+
+<script>if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js").catch(() => {}));</script>
 </body>
 </html>

@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -26,6 +27,7 @@ from PyQt5.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -203,6 +205,9 @@ class DashboardWindow(QMainWindow):
         self.current_source_mode = "camera"
         # Initialize CameraManager Singleton
         self.camera_manager = CameraManager.get_instance(camera_index=CAMERA_INDEX)
+        self._evidence_writer = None
+        self._evidence_path = None
+        self._evidence_lock = threading.Lock()
         self.camera_manager.register_processor(self._process_video_frame)
         self.camera_manager.frame_ready.connect(self._on_frame_ready)
 
@@ -325,6 +330,14 @@ class DashboardWindow(QMainWindow):
         self.lbl_cam_badge = QLabel(cam_text)
         self.lbl_cam_badge.setStyleSheet(get_badge_stylesheet(cam_kind, font_size=12, padding="4px 10px", rounded=10))
         lay_header.addWidget(self.lbl_cam_badge)
+        self.btn_camera_source = QPushButton("📹 Nguồn Camera")
+        self.btn_camera_source.setMinimumHeight(36)
+        self.btn_camera_source.clicked.connect(self._configure_camera_source)
+        lay_header.addWidget(self.btn_camera_source)
+        self.btn_record_evidence = QPushButton("🔴 Quay Video Minh Chứng")
+        self.btn_record_evidence.setMinimumHeight(36)
+        self.btn_record_evidence.clicked.connect(self._toggle_evidence_recording)
+        lay_header.addWidget(self.btn_record_evidence)
 
         # Digital Clock
         self.lbl_clock = QLabel(datetime.now().strftime("%H:%M:%S | %d/%m/%Y"))
@@ -700,7 +713,9 @@ class DashboardWindow(QMainWindow):
             annotated_frame = self.router.emotion_adapter.draw_emotion_badge(
                 annotated_frame, emo_res["emotion_vi"], emo_res["confidence"]
             )
-            return self._draw_medication_banner(annotated_frame, skeleton=False)  # rehab draws its own skeleton
+            result = self._draw_medication_banner(annotated_frame, skeleton=False)  # rehab draws its own skeleton
+            self._record_evidence_frame(result)
+            return result
         else:
             # 1. Real-time Emotion Recognition on clean frame
             emo_res = self.router.emotion_adapter.process_frame(frame)
@@ -713,7 +728,53 @@ class DashboardWindow(QMainWindow):
             annotated_frame = self.router.emotion_adapter.draw_emotion_badge(
                 annotated_frame, emo_res["emotion_vi"], emo_res["confidence"]
             )
-            return self._draw_medication_banner(annotated_frame)
+            result = self._draw_medication_banner(annotated_frame)
+            self._record_evidence_frame(result)
+            return result
+
+    def _toggle_evidence_recording(self) -> None:
+        """Start or stop an MP4 recording of the processed camera preview."""
+        with self._evidence_lock:
+            writer = self._evidence_writer
+            if writer is not None:
+                writer.release()
+                self._evidence_writer = None
+        if writer is not None:
+            self.btn_record_evidence.setText("🔴 Quay Video Minh Chứng")
+            self.status_bar_lbl.setText(f"Đã lưu video minh chứng: {self._evidence_path}")
+            return
+        from shared.config import DATA_DIR
+        output_dir = DATA_DIR / "evidence_videos"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        self._evidence_path = output_dir / f"aicare_evidence_{datetime.now().strftime('%Y%m%d_%H%M%S')}.mp4"
+        frame = self.camera_manager.get_latest_frame()
+        if frame is None:
+            QMessageBox.warning(self, "Camera chưa sẵn sàng", "Hãy đợi camera có hình rồi bắt đầu quay.")
+            return
+        h, w = frame.shape[:2]
+        writer = cv2.VideoWriter(str(self._evidence_path), cv2.VideoWriter_fourcc(*"mp4v"), 20.0, (w, h))
+        if not writer.isOpened():
+            writer.release()
+            QMessageBox.warning(self, "Không thể quay video", "Không mở được bộ mã hóa MP4 trên máy này.")
+            return
+        with self._evidence_lock:
+            self._evidence_writer = writer
+        self.btn_record_evidence.setText("⏹ Dừng quay minh chứng")
+        self.status_bar_lbl.setText(f"Đang ghi video minh chứng vào {output_dir}")
+
+    def _record_evidence_frame(self, frame: np.ndarray) -> None:
+        if frame is None:
+            return
+        with self._evidence_lock:
+            writer = self._evidence_writer
+            if writer is None:
+                return
+            try:
+                writer.write(frame)
+            except Exception:
+                logger.exception("Could not write evidence video frame")
+                writer.release()
+                self._evidence_writer = None
 
     def _draw_medication_banner(self, frame: np.ndarray, skeleton: bool = True) -> np.ndarray:
         """Skeleton + posture label, hand landmarks and their path during a medication window (from the AI
@@ -1280,9 +1341,9 @@ class DashboardWindow(QMainWindow):
             self.lbl_header_patient.setText("👤 Đang theo dõi: Người lạ (Chưa đăng ký)")
             self._log_face_sighting(getattr(self, "_active_resolved_pid", None), "stranger")
         else:
-            self.lbl_face_status.setText("⚪ Chưa phát hiện khuôn mặt")
+            self.lbl_face_status.setText("⚪ Chưa thấy mặt — vẫn theo dõi tư thế")
             self.lbl_face_status.setStyleSheet("font-size: 15px; font-weight: 700; color: #667B74;")
-            self.lbl_face_sub.setText("Vui lòng nhìn thẳng vào camera, hoặc bấm [➕ Đăng Ký Người Mới].")
+            self.lbl_face_sub.setText("Tiếp tục xử lý tư thế cho hồ sơ đang chọn; danh tính khuôn mặt sẽ được xác nhận khi thấy mặt.")
 
         self._previous_voice_face_status = f_status
 
@@ -1379,10 +1440,18 @@ class DashboardWindow(QMainWindow):
         """The badge was set once at start-up, before the camera had opened, so it kept saying "Giả lập"."""
         cm = self.camera_manager
         is_hw = bool(cm.is_hardware_camera() and getattr(cm, "latest_capture_valid", False))
-        if getattr(self, "_cam_badge_hw", None) is is_hw:
+        if getattr(self, "_cam_badge_hw", None) is is_hw and getattr(self, "_cam_badge_source", None) == cm.camera_source:
             return
         self._cam_badge_hw = is_hw
-        self.lbl_cam_badge.setText("● Camera: Phần cứng" if is_hw else "● Camera: Giả lập")
+        source = cm.camera_source
+        if is_hw and isinstance(source, int):
+            label = f"USB #{source}"
+        elif is_hw and isinstance(source, str):
+            label = "Video File" if Path(source).is_file() else "IP/RTSP"
+        else:
+            label = "Giả lập" if isinstance(source, int) and source < 0 else "Đang kết nối"
+        self._cam_badge_source = source
+        self.lbl_cam_badge.setText(f"● Camera: {label}")
         self.lbl_cam_badge.setStyleSheet(get_badge_stylesheet("success" if is_hw else "warning", font_size=12,
                                                               padding="4px 10px", rounded=10))
 
@@ -1390,6 +1459,43 @@ class DashboardWindow(QMainWindow):
         """Display status notification in bottom bar."""
         now_dt = datetime.now()
         self.status_bar_lbl.setText(f"Thông báo lúc {now_dt.strftime('%H:%M:%S')}: {message}")
+
+    def _configure_camera_source(self) -> None:
+        """Choose a local camera, network stream, or video file for the shared capture worker."""
+        choices = ["Quét camera USB", "Nhập URL RTSP/HTTP", "Chọn tệp video", "Khôi phục camera mặc định"]
+        choice, ok = QInputDialog.getItem(self, "Nguồn Camera", "Chọn loại nguồn hình ảnh:", choices, 0, False)
+        if not ok:
+            return
+        source = None
+        if choice == choices[0]:
+            devices = CameraManager.list_available_cameras(6)
+            current_source = self.camera_manager.camera_source
+            if self.camera_manager.is_hardware_camera() and isinstance(current_source, int) and current_source not in devices:
+                devices.append(current_source)
+                devices.sort()
+            if not devices:
+                QMessageBox.information(self, "Không tìm thấy camera", "Không tìm thấy camera USB đang hoạt động.")
+                return
+            labels = [f"Camera USB #{index}" for index in devices]
+            selected, accepted = QInputDialog.getItem(self, "Chọn camera", "Camera khả dụng:", labels, 0, False)
+            if accepted:
+                source = devices[labels.index(selected)]
+        elif choice == choices[1]:
+            value, accepted = QInputDialog.getText(self, "Camera mạng", "URL RTSP/HTTP/MJPEG:")
+            if accepted and value.strip():
+                source = value.strip()
+        elif choice == choices[2]:
+            value, _ = QFileDialog.getOpenFileName(self, "Chọn video", "", "Video (*.mp4 *.avi *.mov *.mkv)")
+            if value:
+                source = value
+        else:
+            source = CAMERA_INDEX
+        if source is not None and self.camera_manager.switch_camera_source(source):
+            self.camera_manager.resume()
+            self.camera_manager.start_camera()
+            label = (f"USB #{source}" if isinstance(source, int) else
+                     "Video File" if Path(source).is_file() else "IP/RTSP")
+            self.lbl_cam_badge.setText(f"● Camera: {label} (đang kết nối)")
 
     def closeEvent(self, event) -> None:
         """Clean shutdown of camera engine and video players."""
@@ -1404,6 +1510,10 @@ class DashboardWindow(QMainWindow):
             self.ai_core = None
         if getattr(self, "medication_panel", None) is not None:
             self.medication_panel.shutdown()
+        with self._evidence_lock:
+            if self._evidence_writer is not None:
+                self._evidence_writer.release()
+                self._evidence_writer = None
         self.camera_manager.stop_camera()
         self.camera_manager.unregister_processor(self._process_video_frame)
         event.accept()

@@ -74,12 +74,23 @@ def start_ai_core(window):
         def provider():
             fa = window.router.face_adapter
             face = fa.get_latest_recognition() or {}
-            pid = getattr(window, "_active_resolved_pid", None) or getattr(window.today_todo_widget, "patient_id", None)
-            # Taking a pill puts a hand in front of the mouth: the face is often not recognisable in exactly those
-            # frames. The patient counts as present if recognised within the last 30 s and no stranger since.
-            present = face.get("status") == "recognized"
-            if not present and hasattr(fa, "present_patient"):
-                present = fa.present_patient(30.0) is not None
+            pid = (getattr(window, "_active_resolved_pid", None)
+                   or getattr(window.today_todo_widget, "patient_id", None))
+            status = face.get("status")
+            if not pid and status == "recognized":
+                pid = face.get("patient_id")
+            if not pid:
+                try:
+                    from shared.config import DEFAULT_PATIENT_ID
+                    if fa.get_patient_profile(DEFAULT_PATIENT_ID):
+                        pid = DEFAULT_PATIENT_ID
+                except Exception:
+                    pass
+            # A confirmed stranger blocks patient-specific processing. A clear no-face frame can mean
+            # a turn/back view: keep Pose/Fall/Medication processing for the explicitly bound home patient.
+            present = bool(pid) and status != "unknown"
+            if status == "uncertain":
+                present = False
             return pid, present
 
         def speak(text: str) -> None:

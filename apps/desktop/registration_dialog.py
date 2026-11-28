@@ -769,6 +769,8 @@ class RegistrationDialog(QDialog):
             return
 
         face_crop = self.face_adapter.crop_face(frame, box=det)
+        if self._cancel_if_duplicate([face_crop]):
+            return
         self.captured_faces.append(face_crop)
         self._refresh_thumbnails()
 
@@ -789,9 +791,37 @@ class RegistrationDialog(QDialog):
             return
 
         det = self.face_adapter.detect_face(img)
+        if det is None:
+            QMessageBox.warning(self, "Không tìm thấy khuôn mặt", "Ảnh đã chọn không có khuôn mặt rõ ràng.")
+            return
         face_crop = self.face_adapter.crop_face(img, box=det)
+        if self._cancel_if_duplicate([face_crop]):
+            return
         self.captured_faces.append(face_crop)
         self._refresh_thumbnails()
+
+    def _cancel_if_duplicate(self, images) -> bool:
+        """Cancel the registration dialog when a sample belongs to another profile."""
+        duplicate = self.face_adapter.find_duplicate_patient(
+            images, exclude_patient_id=self.edit_id.text().strip()
+        )
+        if not duplicate:
+            return False
+        self._show_duplicate_warning(duplicate)
+        return True
+
+    def _show_duplicate_warning(self, duplicate) -> None:
+        self.captured_faces.clear()
+        self._refresh_thumbnails()
+        QMessageBox.warning(
+            self,
+            "Khuôn mặt đã tồn tại",
+            "⚠️ Đã tồn tại bệnh nhân này trong hệ thống! Khuôn mặt vừa chụp trùng với hồ sơ: "
+            f"{duplicate.get('name', 'Không rõ tên')} (Mã ID: {duplicate['patient_id']} — "
+            f"Độ trùng khớp: {duplicate.get('similarity', 0) * 100:.1f}%). "
+            "Hệ thống sẽ hủy đăng ký này.",
+        )
+        self.reject()
 
     def _refresh_thumbnails(self) -> None:
         """Update photo count and thumbnail strip."""
@@ -904,20 +934,30 @@ class RegistrationDialog(QDialog):
             )
             return
 
+        if self._cancel_if_duplicate(self.captured_faces):
+            return
+
         # Register and train
-        profile = self.face_adapter.register_patient(
-            name=name,
-            patient_id=pid,
-            age=age,
-            gender=gender,
-            notes=notes,
-            face_images=self.captured_faces,
-            caregiver_name=cg_name,
-            caregiver_relationship=cg_rel,
-            caregiver_email=cg_email,
-            caregiver_phone=cg_phone,
-            caregiver_password=cg_pw,
-        )
+        try:
+            profile = self.face_adapter.register_patient(
+                name=name,
+                patient_id=pid,
+                age=age,
+                gender=gender,
+                notes=notes,
+                face_images=self.captured_faces,
+                caregiver_name=cg_name,
+                caregiver_relationship=cg_rel,
+                caregiver_email=cg_email,
+                caregiver_phone=cg_phone,
+                caregiver_password=cg_pw,
+            )
+        except Exception as exc:
+            from features.face_monitoring.face_adapter import DuplicatePatientFaceError
+            if isinstance(exc, DuplicatePatientFaceError):
+                self._show_duplicate_warning(exc.duplicate)
+                return
+            raise
 
         QMessageBox.information(
             self,

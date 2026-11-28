@@ -52,12 +52,21 @@ FACE_ENGINE = os.getenv("AICARE_FACE_ENGINE", "auto").strip().lower()  # auto | 
 SFACE_ACCEPT = float(os.getenv("AICARE_SFACE_ACCEPT", "0.42"))  # >= : this frame is the registered person
 SFACE_REJECT = float(os.getenv("AICARE_SFACE_REJECT", "0.28"))  # <  : this frame is clearly someone else
 RECOGNITION_THRESHOLD = float(os.getenv("AICARE_FACE_THRESHOLD", "52"))  # LBPH distance accept (fallback)
+SFACE_DUPLICATE_THRESHOLD = float(os.getenv("AICARE_SFACE_DUPLICATE_THRESHOLD", str(SFACE_ACCEPT)))
 LBPH_REJECT = float(os.getenv("AICARE_FACE_REJECT", "68"))  # LBPH distance above which a frame is "different"
 IDENTITY_HOLD_SECONDS = float(os.getenv("AICARE_FACE_HOLD_SECONDS", "10"))  # keep identity while tracked
 STRANGER_MIN_FRAMES = 4
 STRANGER_MIN_SECONDS = 1.5
 SFACE_MODEL_FILE = "face_recognition_sface_2021dec.onnx"
 YUNET_MODEL_FILE = "face_detection_yunet_2023mar.onnx"
+
+
+class DuplicatePatientFaceError(ValueError):
+    """Raised when registration photos match a different patient already on file."""
+
+    def __init__(self, duplicate: Dict[str, Any]) -> None:
+        self.duplicate = duplicate
+        super().__init__(f"Face matches existing patient {duplicate.get('patient_id')}")
 
 
 class FaceAdapter:
@@ -212,6 +221,46 @@ class FaceAdapter:
             if score > best:
                 best_pid, best = pid, score
         return best_pid, best
+
+    def find_duplicate_patient(
+        self, face_images: List[np.ndarray], exclude_patient_id: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Return the strongest existing patient match among candidate registration photos."""
+        best: Optional[Dict[str, Any]] = None
+        for image in face_images or []:
+            if image is None or not getattr(image, "size", 0):
+                continue
+            box = self.detect_face(image)
+            if box is None:
+                # Registration photos may already be tightly cropped.
+                box = None
+            with self._model_lock:
+                if self._sface is not None and self._gallery:
+                    embedded = self._embed(image, box=box)
+                    if embedded is None:
+                        continue
+                    vec, _ = embedded
+                    pid, score = self._sface_best(vec)
+                    matched = pid is not None and pid != str(exclude_patient_id or "") and score >= SFACE_DUPLICATE_THRESHOLD
+                    metric = float(score)
+                elif self._is_trained and self._recognizer is not None:
+                    roi = self.extract_face_roi(image, box=box)
+                    if roi is None:
+                        continue
+                    label, distance = self._recognizer.predict(roi)
+                    pid = self._label_to_id.get(label)
+                    matched = pid is not None and pid != str(exclude_patient_id or "") and distance < RECOGNITION_THRESHOLD
+                    metric = max(0.0, min(1.0, 1.0 - float(distance) / 100.0))
+                else:
+                    continue
+            if matched and pid:
+                candidate = {"patient_id": pid, "similarity": metric, "profile": self.get_patient_profile(pid)}
+                if best is None or candidate["similarity"] > best["similarity"]:
+                    best = candidate
+        if best:
+            profile = best.get("profile") or {}
+            best["name"] = profile.get("name") or f"Bệnh nhân {best['patient_id']}"
+        return best
 
     def _load_detector(self) -> None:
         """Load OpenCV DNN face detector with Haar Cascade fallback."""
@@ -852,6 +901,7 @@ class FaceAdapter:
         caregiver_phone: str = "",
         caregiver_password: str = "",
         caregiver: Optional[Dict[str, str]] = None,
+        check_duplicate: bool = True,
     ) -> Dict[str, Any]:
         """
         Register a new patient or update existing profile:
@@ -867,6 +917,11 @@ class FaceAdapter:
             pid = "1" if not existing else str(max([int(k) for k in existing.keys() if k.isdigit()] + [0]) + 1)
 
         pname = name.strip() or f"Bệnh nhân {pid}"
+
+        if check_duplicate and face_images:
+            duplicate = self.find_duplicate_patient(face_images, exclude_patient_id=pid)
+            if duplicate:
+                raise DuplicatePatientFaceError(duplicate)
 
         # 1. Prepare directory
         p_dir = self.registered_faces_dir / pid

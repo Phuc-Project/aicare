@@ -3068,6 +3068,8 @@ class ApiRouter:
         elif resource == "users":
             if len(parts) == 4 and method == "DELETE":
                 return self._admin_delete_user(parts[3])
+            elif len(parts) == 5 and parts[4] == "reset-password" and method in ("POST", "PUT"):
+                return self._admin_reset_user_password(parts[3], body, admin_user_id, ip)
             elif len(parts) == 3 and method == "GET":
                 return self._admin_get_all_users()
 
@@ -4195,6 +4197,21 @@ class ApiRouter:
                 ORDER BY created_at DESC
             """)
             return 200, {"users": [dict(u) for u in users]}
+
+    def _admin_reset_user_password(
+        self, user_id: str, body: Dict[str, Any], admin_user_id: str, ip: str
+    ) -> Tuple[int, Dict[str, Any]]:
+        password = body.get("new_password") or ""
+        if not isinstance(password, str) or len(password) < 12 or len(password) > 1024:
+            return 400, {"error": "Mật khẩu mới cần có ít nhất 12 ký tự"}
+        with self.db.connect() as conn:
+            row = conn.fetchone("SELECT user_id FROM users WHERE user_id = ?", (user_id,))
+            if not row:
+                return 404, {"error": "Không tìm thấy tài khoản"}
+            conn.execute("UPDATE users SET password_hash = ? WHERE user_id = ?", (hash_password(password), user_id))
+            conn.commit()
+        self.auth.log_audit(admin_user_id, "RESET_PASSWORD", "user", user_id, {}, ip)
+        return 200, {"status": "password_reset", "message": "Đã cập nhật mật khẩu. Hãy gửi mật khẩu tạm cho người dùng qua kênh riêng."}
 
     # -------------------------------------------------------------
     # PATIENT-CAREGIVER LINKING CONTROLLERS

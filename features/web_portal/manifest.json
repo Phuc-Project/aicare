@@ -1,0 +1,13 @@
+{
+  "name": "AI Care – Chăm sóc người cao tuổi",
+  "short_name": "AI Care",
+  "description": "Theo dõi sức khỏe và chăm sóc người cao tuổi tại nhà",
+  "start_url": "/login",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F1F4F5",
+  "theme_color": "#367B8D",
+  "icons": [
+    { "src": "/assets/aicare-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

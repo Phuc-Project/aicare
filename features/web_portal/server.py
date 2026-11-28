@@ -59,6 +59,15 @@ class HealthcareHttpHandler(BaseHTTPRequestHandler):
         if path == "/assets/portal-theme.css":
             self._serve_file(TEMPLATES_DIR.parent / "assets" / "portal-theme.css")
             return
+        if path == "/manifest.json":
+            self._serve_file(TEMPLATES_DIR.parent / "manifest.json", "application/manifest+json; charset=utf-8")
+            return
+        if path == "/service-worker.js":
+            self._serve_file(TEMPLATES_DIR.parent / "service-worker.js", "application/javascript; charset=utf-8")
+            return
+        if path == "/assets/aicare-icon.svg":
+            self._serve_file(TEMPLATES_DIR.parent / "assets" / "aicare-icon.svg", "image/svg+xml")
+            return
 
         if path in ("/health", "/api/health"):
             try:
@@ -279,13 +288,14 @@ class HealthcareHttpHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def _serve_file(self, file_path: Path) -> None:
+    def _serve_file(self, file_path: Path, override_type: str | None = None) -> None:
         if not file_path.exists():
             self.send_error(404, "File not found")
             return
         content = file_path.read_bytes()
         self.send_response(200)
-        self.send_header("Content-Type", "text/css; charset=utf-8" if file_path.suffix == ".css" else "text/html; charset=utf-8")
+        content_type = override_type or ("text/css; charset=utf-8" if file_path.suffix == ".css" else "text/html; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store, max-age=0")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
