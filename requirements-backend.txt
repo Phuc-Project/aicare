@@ -7,3 +7,4 @@ filelock>=3.13
 requests>=2.31.0
 python-dotenv>=1.0.0
 av==18.1.0
+cryptography>=42

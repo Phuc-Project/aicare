@@ -116,6 +116,10 @@ class HealthcareHttpHandler(BaseHTTPRequestHandler):
         elif path == "/clinician":
             self._serve_file(TEMPLATES_DIR / "portal_clinician.html")
             return
+        elif path in ("/home", "/home-device", "/thiet-bi"):
+            # Browser home device: phone/laptop camera + voice, landmarks only (customer request 30/11)
+            self._serve_file(TEMPLATES_DIR / "home_device.html")
+            return
         elif path in ("/admin", "/portal/admin"):
             self._serve_file(TEMPLATES_DIR / "portal_admin.html")
             return

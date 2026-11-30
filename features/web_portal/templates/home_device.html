@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#367B8D">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI Care">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/assets/aicare-icon.svg">
+  <title>AI Care – Thiết bị tại nhà (web)</title>
+  <style>
+    :root { --brand:#367B8D; --brand-dark:#24596A; --bg:#F1F4F5; --card:#FFFFFF; --ink:#183A34; --muted:#5F7470;
+            --ok:#167D62; --warn:#B45309; --danger:#C3293E; --line:#DCE4E2; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:"Segoe UI",Roboto,Arial,sans-serif; background:var(--bg); color:var(--ink);
+           padding:env(safe-area-inset-top) 12px calc(12px + env(safe-area-inset-bottom)); }
+    header { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:12px 0; }
+    header h1 { font-size:1.15rem; margin:0; flex:1 1 auto; }
+    header a, header select, button { font:inherit; }
+    .clock { font-size:1.6rem; font-weight:700; color:var(--brand-dark); }
+    .grid { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); gap:12px; }
+    @media (max-width: 860px) { .grid { grid-template-columns:1fr; } }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
+    .card h2 { font-size:1rem; margin:0 0 10px; }
+    .stage { position:relative; width:100%; background:#0E1C1A; border-radius:10px; overflow:hidden; aspect-ratio:4/3; }
+    .stage video, .stage canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+    .stage .placeholder { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+                          color:#C9D6D3; text-align:center; padding:20px; }
+    .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
+    button, .btn { border:0; border-radius:10px; padding:12px 16px; font-weight:700; cursor:pointer;
+                   background:var(--brand); color:#fff; min-height:48px; }
+    button.secondary { background:#fff; color:var(--ink); border:1px solid var(--line); }
+    button.danger { background:var(--danger); }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    select { padding:10px; border-radius:10px; border:1px solid var(--line); min-height:44px; background:#fff; }
+    .pill { display:inline-block; padding:6px 12px; border-radius:999px; font-weight:700; background:#EAF0E2; }
+    .pill.warn { background:#FEF3C7; color:var(--warn); }
+    .pill.danger { background:#FEE2E2; color:var(--danger); }
+    .status { color:var(--muted); font-size:.92rem; margin-top:8px; min-height:1.2em; }
+    .mic { width:100%; font-size:1.25rem; min-height:64px; }
+    .mic.listening { background:var(--danger); }
+    .reply { font-size:1.15rem; font-weight:600; background:#F8FAF7; border:1px dashed var(--line); border-radius:10px;
+             padding:10px 12px; margin-top:10px; min-height:3em; }
+    .dose { display:flex; gap:10px; align-items:center; justify-content:space-between; padding:10px 0;
+            border-bottom:1px solid var(--line); }
+    .dose:last-child { border-bottom:0; }
+    .dose b { display:block; }
+    .banner { display:none; margin-bottom:12px; padding:14px; border-radius:12px; font-weight:700; font-size:1.05rem; }
+    .banner.show { display:block; }
+    .banner.med { background:#FEF9C3; color:#854D0E; border:1px solid #FDE047; }
+    .banner.alert { background:#FEE2E2; color:#991B1B; border:1px solid #FCA5A5; }
+    input[type=text] { width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); font:inherit; }
+    small.hint { color:var(--muted); display:block; margin-top:6px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📱 AI Care – Thiết bị tại nhà</h1>
+    <span class="clock" id="clock">--:--</span>
+    <select id="patientSelect" aria-label="Chọn người cao tuổi"></select>
+    <a class="btn secondary" style="text-decoration:none;color:var(--ink);background:#fff;border:1px solid var(--line)" href="/caregiver">← Cổng người nhà</a>
+  </header>
+
+  <div id="medBanner" class="banner med"></div>
+  <div id="alertBanner" class="banner alert"></div>
+
+  <div class="grid">
+    <section class="card">
+      <h2>🎥 Camera theo dõi (tư thế, té ngã, uống thuốc)</h2>
+      <div class="stage">
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div class="placeholder" id="placeholder">Chọn nguồn hình rồi bấm “Bắt đầu theo dõi”.<br>Không có camera rời? Dùng camera của điện thoại/laptop, hoặc chọn một tệp video để thử.</div>
+      </div>
+      <div class="row">
+        <select id="sourceSelect" aria-label="Nguồn hình">
+          <option value="environment">Camera sau (điện thoại)</option>
+          <option value="user">Camera trước / webcam laptop</option>
+          <option value="file">Tệp video có sẵn (thử không cần camera)</option>
+        </select>
+        <input type="file" id="videoFile" accept="video/*" hidden>
+        <button id="btnStart">▶ Bắt đầu theo dõi</button>
+        <button id="btnStop" class="secondary" disabled>⏹ Dừng</button>
+      </div>
+      <div class="row">
+        <span class="pill" id="posturePill">Tư thế: —</span>
+        <span class="pill" id="modePill">Chế độ: tư thế</span>
+        <span class="pill" id="netPill">Máy chủ: —</span>
+      </div>
+      <div class="status" id="camStatus">Video không rời khỏi máy: chỉ toạ độ khung xương/bàn tay được gửi lên máy chủ.</div>
+    </section>
+
+    <div style="display:grid; gap:12px; align-content:start;">
+      <section class="card">
+        <h2>🎙 Nói với trợ lý</h2>
+        <button class="mic" id="btnMic">🎙 Bấm rồi nói</button>
+        <div class="reply" id="reply">Ví dụ: “Mấy giờ rồi”, “Hôm nay thứ mấy”, “Tôi đã uống thuốc rồi”, “Gọi bác sĩ giúp tôi”, “Cứu tôi với”.</div>
+        <div class="row" style="flex-wrap:nowrap">
+          <input type="text" id="textInput" placeholder="Hoặc gõ câu nói ở đây…" aria-label="Gõ câu nói">
+          <button id="btnSend" class="secondary">Gửi</button>
+        </div>
+        <small class="hint" id="micHint"></small>
+      </section>
+
+      <section class="card">
+        <h2>💊 Thuốc hôm nay</h2>
+        <div id="doseList" class="status">Đang tải…</div>
+      </section>
+    </div>
+  </div>
+
+<script type="module">
+const MP_VERSION = "0.10.14";
+const MP_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}`;
+const MODELS = {
+  pose: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+  face: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+  hand: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+};
+const POSE_EDGES = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[0,11],[0,12]];
+const HAND_EDGES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+
+const $ = id => document.getElementById(id);
+const token = localStorage.getItem("auth_token");
+if (!token) location.href = "/login?next=/home";
+
+const state = { pid: null, running: false, stream: null, vision: null, pose: null, face: null, hand: null,
+                holistic: false, observations: [], frames: [], lastPoseAt: 0, afterCommand: 0, primed: false,
+                lastAlertId: null, doses: [] };
+
+async function api(path, method = "GET", body = null) {
+  const opts = { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` } };
+  if (body) opts.body = JSON.stringify(body);
+  const res = await fetch(path, opts);
+  if (res.status === 401) { location.href = "/login?next=/home"; return null; }
+  try { return await res.json(); } catch { return { error: `Máy chủ chưa phản hồi (mã ${res.status})` }; }
+}
+
+// ------------------------------------------------------------------ clock, speech output
+setInterval(() => { $("clock").textContent = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }); }, 1000);
+
+function speak(text) {
+  $("reply").textContent = text;
+  if (!("speechSynthesis" in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "vi-VN";
+  const vi = speechSynthesis.getVoices().find(v => v.lang && v.lang.toLowerCase().startsWith("vi"));
+  if (vi) u.voice = vi;
+  u.rate = 0.95;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+
+// ------------------------------------------------------------------ patients
+async function loadPatients() {
+  const data = await api("/api/me/patients");
+  const list = (data && data.patients) || [];
+  const sel = $("patientSelect");
+  sel.innerHTML = list.map(p => `<option value="${encodeURIComponent(p.patient_id)}">${escapeHtml(p.full_name || p.patient_id)}</option>`).join("");
+  if (!list.length) { sel.innerHTML = "<option>Chưa có hồ sơ được liên kết</option>"; return; }
+  const saved = localStorage.getItem("home_patient");
+  state.pid = list.some(p => p.patient_id === saved) ? saved : list[0].patient_id;
+  sel.value = encodeURIComponent(state.pid);
+  sel.onchange = () => { state.pid = decodeURIComponent(sel.value); localStorage.setItem("home_patient", state.pid);
+                         state.primed = false; state.afterCommand = 0; loadDoses(); };
+  loadDoses();
+}
+function escapeHtml(v) { return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
+const P = () => `/api/patients/${encodeURIComponent(state.pid)}`;
+
+// ------------------------------------------------------------------ medication list
+async function loadDoses() {
+  if (!state.pid) return;
+  const data = await api(`${P()}/medication/doses`);
+  state.doses = (data && data.doses) || [];
+  const box = $("doseList");
+  if (!state.doses.length) { box.innerHTML = "Hôm nay chưa có lịch uống thuốc."; return; }
+  box.className = "";
+  box.innerHTML = state.doses.map(d => {
+    const time = String(d.local_scheduled_time || "").slice(11, 16);
+    const done = d.state === "CONFIRMED";
+    const label = done ? "✅ Đã uống" : d.state === "OVERDUE" ? "⚠️ Quá giờ" : "⏳ Chưa uống";
+    return `<div class="dose"><div><b>${escapeHtml(time)} – ${escapeHtml(d.medication_name_snapshot || "")}</b>
+      <span class="status">${escapeHtml(d.dose_snapshot || "")} · ${label}</span></div>
+      ${done ? "" : `<button data-occ="${encodeURIComponent(d.occurrence_id)}">Đã uống</button>`}</div>`;
+  }).join("");
+  box.querySelectorAll("button[data-occ]").forEach(b => b.onclick = () => markTaken(decodeURIComponent(b.dataset.occ)));
+}
+async function markTaken(occ) {
+  const r = await api(`${P()}/medication/doses/${encodeURIComponent(occ)}/action`, "POST",
+                      { action: "self_reported_taken", idempotency_key: `web_${occ}_${Date.now()}` });
+  speak(r && !r.error ? "Đã ghi nhận bác uống thuốc." : `Chưa ghi nhận được: ${r?.error || "lỗi mạng"}`);
+  loadDoses();
+}
+
+// ------------------------------------------------------------------ voice input
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognizer = null;
+if (!SR) {
+  $("micHint").textContent = "Trình duyệt này chưa hỗ trợ nhận giọng nói. Hãy dùng Chrome (Android/Windows) hoặc Safari (iPhone), hoặc gõ câu nói.";
+  $("btnMic").disabled = true;
+} else {
+  $("micHint").textContent = "Nhận giọng nói tiếng Việt chạy trên trình duyệt (Chrome/Safari, cần Internet).";
+}
+$("btnMic").onclick = () => {
+  if (!SR) return;
+  if (recognizer) { recognizer.stop(); return; }
+  recognizer = new SR();
+  recognizer.lang = "vi-VN"; recognizer.interimResults = true; recognizer.maxAlternatives = 1;
+  $("btnMic").classList.add("listening"); $("btnMic").textContent = "🎙 Đang nghe… (bấm để dừng)";
+  speechSynthesis?.cancel();
+  let finalText = "";
+  recognizer.onresult = e => {
+    let text = "";
+    for (const r of e.results) { text += r[0].transcript; if (r.isFinal) finalText = text; }
+    $("reply").textContent = `“${text}”`;
+  };
+  recognizer.onerror = e => {
+    const msg = { "not-allowed": "Chưa cho phép micro. Bấm biểu tượng ổ khoá trên thanh địa chỉ → cho phép Micro.",
+                  "no-speech": "Chưa nghe thấy tiếng nói, bác nói to và gần máy hơn nhé.",
+                  "network": "Nhận giọng nói của trình duyệt cần Internet." }[e.error] || `Lỗi micro: ${e.error}`;
+    $("reply").textContent = msg;
+  };
+  recognizer.onend = () => {
+    $("btnMic").classList.remove("listening"); $("btnMic").textContent = "🎙 Bấm rồi nói";
+    recognizer = null;
+    if (finalText.trim()) handleUtterance(finalText.trim());
+  };
+  recognizer.start();
+};
+$("btnSend").onclick = () => { const t = $("textInput").value.trim(); if (t) { $("textInput").value = ""; handleUtterance(t); } };
+$("textInput").addEventListener("keydown", e => { if (e.key === "Enter") $("btnSend").click(); });
+
+async function handleUtterance(text, confirmed = false) {
+  if (!state.pid) return speak("Chưa chọn hồ sơ người cao tuổi.");
+  $("reply").textContent = `“${text}” — đang xử lý…`;
+  const r = await api(`${P()}/ai/home/voice`, "POST", { text, confirm: confirmed });
+  if (!r || r.error) return speak(r?.error || "Chưa xử lý được, bác thử lại nhé.");
+  if (r.action === "confirm_dose" && r.dose) {
+    const ok = await confirmBox(`Xác nhận đã uống ${r.dose.medication_name_snapshot} (${String(r.dose.local_scheduled_time).slice(11,16)})?`);
+    if (ok) return markTaken(r.dose.occurrence_id);
+    return speak("Chưa ghi nhận uống thuốc.");
+  }
+  if (r.action === "confirm_request") {
+    const ok = await confirmBox(r.reply, "✔ Đúng, gửi đi");
+    return ok ? handleUtterance(text, true) : speak("Cháu chưa gửi gì cả.");
+  }
+  speak(r.reply || "Cháu chưa hiểu, bác nói lại giúp cháu nhé.");
+  if (r.refresh) loadDoses();
+}
+function confirmBox(text, yesLabel = "✔ Đúng, đã uống") {
+  return new Promise(resolve => {
+    const box = $("medBanner");
+    box.innerHTML = `${escapeHtml(text)} <div class="row"><button id="cYes">${escapeHtml(yesLabel)}</button><button id="cNo" class="secondary">✖ Không</button></div>`;
+    box.classList.add("show");
+    speak(text);
+    $("cYes").onclick = () => { box.classList.remove("show"); resolve(true); };
+    $("cNo").onclick = () => { box.classList.remove("show"); resolve(false); };
+  });
+}
+
+// ------------------------------------------------------------------ camera + MediaPipe
+async function loadVision() {
+  if (state.vision) return;
+  $("camStatus").textContent = "Đang tải mô hình AI (lần đầu ~10–20 giây)…";
+  const { FilesetResolver, PoseLandmarker, FaceLandmarker, HandLandmarker } = await import(`${MP_BASE}/vision_bundle.mjs`);
+  state.vision = await FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`);
+  const opts = path => ({ baseOptions: { modelAssetPath: path, delegate: "GPU" }, runningMode: "VIDEO" });
+  const make = async (cls, path, extra) => {
+    try { return await cls.createFromOptions(state.vision, { ...opts(path), ...extra }); }
+    catch { return await cls.createFromOptions(state.vision, { ...opts(path), baseOptions: { modelAssetPath: path, delegate: "CPU" }, ...extra }); }
+  };
+  state.pose = await make(PoseLandmarker, MODELS.pose, { numPoses: 1 });
+  state.makeHolistic = async () => {
+    if (!state.face) state.face = await make(FaceLandmarker, MODELS.face, { numFaces: 1 });
+    if (!state.hand) state.hand = await make(HandLandmarker, MODELS.hand, { numHands: 2 });
+  };
+}
+
+$("sourceSelect").onchange = () => { if ($("sourceSelect").value === "file") $("videoFile").click(); };
+$("videoFile").onchange = () => { if ($("videoFile").files[0]) $("camStatus").textContent = `Đã chọn: ${$("videoFile").files[0].name}`; };
+
+$("btnStart").onclick = async () => {
+  if (!state.pid) return speak("Chưa có hồ sơ người cao tuổi để theo dõi.");
+  $("btnStart").disabled = true;
+  try {
+    await loadVision();
+    const video = $("video");
+    if ($("sourceSelect").value === "file") {
+      const f = $("videoFile").files[0];
+      if (!f) { $("videoFile").click(); throw new Error("Hãy chọn một tệp video rồi bấm lại “Bắt đầu theo dõi”."); }
+      video.srcObject = null; video.src = URL.createObjectURL(f); video.loop = true;
+    } else {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("Trình duyệt chặn camera: trang phải mở bằng https:// (hoặc localhost).");
+      state.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: $("sourceSelect").value, width: { ideal: 960 }, height: { ideal: 720 } }, audio: false });
+      video.src = ""; video.srcObject = state.stream;
+    }
+    await video.play();
+    $("placeholder").style.display = "none";
+    state.running = true;
+    $("btnStop").disabled = false;
+    $("camStatus").textContent = "Đang theo dõi. Video không rời khỏi máy: chỉ toạ độ khung xương được gửi lên máy chủ.";
+    requestAnimationFrame(loop);
+  } catch (e) {
+    $("camStatus").textContent = e.name === "NotAllowedError" ? "Chưa cho phép camera. Bấm biểu tượng ổ khoá trên thanh địa chỉ → cho phép Camera." : (e.message || String(e));
+    $("btnStart").disabled = false;
+  }
+};
+$("btnStop").onclick = stopCamera;
+function stopCamera() {
+  state.running = false;
+  state.stream?.getTracks().forEach(t => t.stop()); state.stream = null;
+  const v = $("video"); v.pause();
+  $("btnStart").disabled = false; $("btnStop").disabled = true;
+  $("placeholder").style.display = "flex";
+}
+
+function postureOf(lm) {
+  // Display only; the server's engine makes the decisions (posture timers, falls).
+  const vis = i => (lm[i]?.visibility ?? 0) > 0.5;
+  const sh = (lm[11].y + lm[12].y) / 2, hip = (lm[23].y + lm[24].y) / 2;
+  const shx = (lm[11].x + lm[12].x) / 2, hipx = (lm[23].x + lm[24].x) / 2;
+  if (Math.abs(sh - hip) < Math.abs(shx - hipx) * 0.8) return "Nằm";
+  if (vis(25) && vis(26)) { const knee = (lm[25].y + lm[26].y) / 2; return (knee - hip) < (hip - sh) * 0.45 ? "Ngồi" : "Đứng"; }
+  return "Ngồi/Đứng (camera chưa thấy chân)";
+}
+
+function draw(ctx, w, h, pose, hands) {
+  ctx.clearRect(0, 0, w, h);
+  ctx.lineWidth = Math.max(2, w / 300);
+  if (pose) {
+    ctx.strokeStyle = "#4ADE80"; ctx.fillStyle = "#FDE047";
+    for (const [a, b] of POSE_EDGES) { if ((pose[a].visibility ?? 1) < .4 || (pose[b].visibility ?? 1) < .4) continue;
+      ctx.beginPath(); ctx.moveTo(pose[a].x * w, pose[a].y * h); ctx.lineTo(pose[b].x * w, pose[b].y * h); ctx.stroke(); }
+    for (const i of [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]) { if ((pose[i].visibility ?? 1) < .4) continue;
+      ctx.beginPath(); ctx.arc(pose[i].x * w, pose[i].y * h, ctx.lineWidth * 1.6, 0, Math.PI * 2); ctx.fill(); }
+  }
+  for (const hand of hands || []) {
+    ctx.strokeStyle = "#38BDF8";
+    for (const [a, b] of HAND_EDGES) { ctx.beginPath(); ctx.moveTo(hand[a].x * w, hand[a].y * h); ctx.lineTo(hand[b].x * w, hand[b].y * h); ctx.stroke(); }
+  }
+}
+
+function loop() {
+  if (!state.running) return;
+  const video = $("video"), canvas = $("overlay");
+  const w = video.videoWidth, h = video.videoHeight;
+  if (w && h && video.readyState >= 2) {
+    if (canvas.width !== w) { canvas.width = w; canvas.height = h; }
+    const now = performance.now();
+    if (now - state.lastPoseAt >= 100) {        // ~10 lần/giây là đủ cho tư thế và té ngã
+      state.lastPoseAt = now;
+      const ts = Date.now() / 1000;
+      const res = state.pose.detectForVideo(video, now);
+      const lm = res.landmarks?.[0];
+      let hands = null;
+      state.observations.push({ ts, image_width: w, image_height: h, recognized: true,
+        landmarks: lm ? lm.map(p => [p.x, p.y, p.z ?? 0, p.visibility ?? 1]) : null });
+      if (lm) $("posturePill").textContent = `Tư thế: ${postureOf(lm)}`;
+      else $("posturePill").textContent = "Tư thế: chưa thấy người";
+      if (state.holistic && state.face && state.hand) {
+        const fr = state.face.detectForVideo(video, now);
+        const hr = state.hand.detectForVideo(video, now);
+        hands = hr.landmarks || [];
+        const px = pts => pts.map(p => [p.x * w, p.y * h]);
+        const frame = { ts, face: fr.faceLandmarks?.[0] ? px(fr.faceLandmarks[0].slice(0, 468)) : null, left_hand: null, right_hand: null };
+        (hr.handedness || []).forEach((hd, i) => {
+          // MediaPipe gắn nhãn tay theo ảnh lật gương; camera không lật nên "Left" là tay phải của người.
+          const label = hd[0]?.categoryName;
+          if (label === "Left") frame.right_hand = px(hr.landmarks[i]); else frame.left_hand = px(hr.landmarks[i]);
+        });
+        state.frames.push(frame);
+      }
+      draw(canvas.getContext("2d"), w, h, lm, hands);
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+// ------------------------------------------------------------------ server exchange
+async function flush() {
+  if (!state.pid) return;
+  const obs = state.observations.splice(0), frames = state.frames.splice(0);
+  try {
+    if (obs.length) {
+      const r = await api(`${P()}/ai/device/observations`, "POST", { observations: obs.slice(-300) });
+      $("netPill").textContent = r && !r.error ? "Máy chủ: đã kết nối ✓" : `Máy chủ: ${r?.error || "lỗi"}`;
+    }
+    if (frames.length) await api(`${P()}/ai/device/holistic`, "POST", { frames: frames.slice(-300) });
+  } catch { $("netPill").textContent = "Máy chủ: mất kết nối"; }
+}
+async function pollCommands() {
+  if (!state.pid) return;
+  try {
+    const r = await api(`${P()}/ai/device/commands?after=${state.afterCommand}`);
+    if (!r || r.error) return;
+    const cmds = r.commands || [];
+    if (cmds.length) state.afterCommand = cmds[cmds.length - 1].command_id;
+    // Lần đầu chỉ lấy mốc, không đọc lại các câu cũ.
+    if (state.primed) for (const c of cmds) if (c.kind === "speak" && c.payload?.text) speak(c.payload.text);
+    state.primed = true;
+    const holistic = !!r.monitoring?.holistic;
+    if (holistic && !state.holistic && state.makeHolistic) { await state.makeHolistic(); }
+    state.holistic = holistic && !!state.face;
+    $("modePill").textContent = state.holistic ? "Chế độ: giám sát uống thuốc (tay + miệng)" : "Chế độ: tư thế";
+    const banner = $("medBanner");
+    if (holistic && !banner.querySelector("button")) {
+      banner.textContent = "💊 Đến giờ uống thuốc: cầm thuốc bằng tay phải → đưa lên miệng → há miệng. Camera sẽ ghi nhận.";
+      banner.classList.add("show");
+    } else if (!holistic && !banner.querySelector("button")) banner.classList.remove("show");
+  } catch {}
+}
+async function pollAlerts() {
+  if (!state.pid) return;
+  const r = await api(`${P()}/ai`);
+  const ev = r?.fall?.events?.[0];
+  const box = $("alertBanner");
+  if (ev && ev.event_id !== state.lastAlertId && ev.status !== "resolved") {
+    const age = (Date.now() - Date.parse(ev.detected_at_utc || ev.created_at_utc || 0)) / 1000;
+    if (age < 600) {
+      box.textContent = `🚨 Phát hiện nghi ngã lúc ${new Date(ev.detected_at_utc || ev.created_at_utc).toLocaleTimeString("vi-VN")}. Người nhà đã được báo.`;
+      box.classList.add("show");
+    }
+    state.lastAlertId = ev.event_id;
+  }
+}
+setInterval(flush, 1000);
+setInterval(pollCommands, 2000);
+setInterval(pollAlerts, 5000);
+setInterval(loadDoses, 60000);
+loadPatients();
+</script>
+<script>if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js").catch(() => {}));</script>
+</body>
+</html>

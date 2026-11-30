@@ -68,9 +68,12 @@ class LocalSttEngine:
         audio = np.asarray(audio, dtype=np.float32)
         if audio.ndim != 1 or not len(audio) or not np.isfinite(audio).all():
             raise ValueError('Audio rỗng hoặc không hợp lệ')
-        if len(audio) > int(self.config.max_seconds * 16000) or np.max(np.abs(audio)) > 1.001:
-            raise ValueError('Audio vượt giới hạn hoặc bị clipping')
-        audio = prepare_audio(audio)
+        if len(audio) > int(self.config.max_seconds * 16000):
+            raise ValueError('Bản ghi dài quá giới hạn')
+        if np.max(np.abs(audio)) > 2.0:  # not a microphone signal (corrupt buffer)
+            raise ValueError('Audio không hợp lệ')
+        # Loud input is normalised, not refused: an elder speaking close to the microphone is normal.
+        audio = prepare_audio(np.clip(audio, -1.0, 1.0))
         if np.max(np.abs(audio)) < 1e-6:
             transcript = ''
             speech_ms = 0

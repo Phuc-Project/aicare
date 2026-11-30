@@ -27,3 +27,6 @@ tzdata>=2024.1
 
 # Object finder: ONNX detector (models/object_detector/dfine_s_coco.onnx)
 onnxruntime>=1.18
+
+# Admin-viewable password copies (shared/services/password_vault.py)
+cryptography>=42

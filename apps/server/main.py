@@ -58,6 +58,9 @@ def ensure_admin_password(db) -> None:
             log.error("AICARE_ADMIN_PASSWORD must have at least 12 characters; admin password not changed")
             return
         db.execute("UPDATE users SET password_hash=? WHERE user_id='user_admin_001'", (hash_password(wanted),))
+        from shared.services.password_vault import remember
+
+        remember(db, "user_admin_001", wanted)
         log.info("Admin password set from AICARE_ADMIN_PASSWORD")
     elif row["password_hash"] in ("", "!"):
         generated = secrets.token_urlsafe(12)

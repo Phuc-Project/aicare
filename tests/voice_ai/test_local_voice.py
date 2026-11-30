@@ -82,7 +82,18 @@ def test_cancel_and_context_change_discard_late_results_and_shutdown(qapp):
         c.stop()
         context['version'] = 2
         wait_for(qapp, lambda: c.state == 'idle')
-        assert outputs == []
+        # Field 30/11: a refresh of the same patient's data routes with the fresh snapshot instead of
+        # silently dropping the elder's command.
+        assert len(outputs) == 1 and outputs[0][1]['version'] == 2
+        outputs.clear()
+        context['patient_id'] = 'p2'
+        c.start()
+        wait_for(qapp, lambda: c.state == 'recording')
+        c.stop()
+        context['patient_id'] = 'p3'
+        wait_for(qapp, lambda: c.state == 'idle')
+        assert outputs == []  # a different patient never receives the command
+        context['patient_id'] = 'p1'
         c.start()
         wait_for(qapp, lambda: c.state == 'recording')
         c.stop()
@@ -298,7 +309,7 @@ def test_first_click_while_loading_starts_when_ready(qapp):
         c.shutdown()
 
 
-def test_refresh_keeps_microphone_but_never_routes_stale_context(qapp):
+def test_refresh_keeps_microphone_and_routes_with_fresh_context(qapp):
     context = {'patient_id': 'p1', 'version': 1}
     c = VoiceSessionController(VoiceConfig('unused'), lambda: context.copy(), worker_target=fake_worker)
     routed, captured = [], []
@@ -315,8 +326,7 @@ def test_refresh_keeps_microphone_but_never_routes_stale_context(qapp):
         c.stop()
         wait_for(qapp, lambda: c.state == 'idle')
         assert len(captured) == 1
-        assert not routed
-        assert 'ngữ cảnh đã đổi' in c.review_message
+        assert len(routed) == 1 and routed[0][1] == {'patient_id': 'p1', 'version': 2}
         c.start()
         wait_for(qapp, lambda: c.state == 'recording')
         context['patient_id'] = 'p2'

@@ -87,8 +87,13 @@ Các biến môi trường:
 | `AICARE_BOOTSTRAP_CLINICIAN` | `email\|mật khẩu\|Họ tên\|patient_001`: tạo sẵn tài khoản bác sĩ phụ trách bệnh nhân đó |
 | `AICARE_DEVICE_KEYS` | `khoá:patient_001` cho app tại nhà (khoá dài ít nhất 16 ký tự) |
 | `EMAIL_USERNAME`, `EMAIL_PASSWORD` | Gmail và App Password để gửi email cảnh báo |
+| `AICARE_PASSWORD_VAULT_KEY` | Khoá Fernet cho bản mật khẩu mã hoá mà admin xem được (không đặt thì tự tạo tệp `.password_vault.key` cạnh database) |
 
 Gói Free của Render **không có ổ đĩa lưu trữ**, nên dữ liệu SQLite mất khi deploy lại hoặc khi server ngủ (sau 15 phút không có truy cập). `AICARE_BOOTSTRAP_CAREGIVER` giúp tạo lại tài khoản người nhà tự động. Muốn giữ dữ liệu lâu dài thì chuyển sang gói Starter và gắn đĩa ở `/var/data`.
+
+## Web/điện thoại làm thiết bị tại nhà
+
+Mở `https://<tên-service>.onrender.com/home` trên điện thoại (hoặc `http://localhost:8080/home` trên laptop), đăng nhập tài khoản người nhà: camera của máy chạy MediaPipe trong trình duyệt, gửi toạ độ lên cùng bộ não AI của server; nói bằng giọng nói của trình duyệt. Chi tiết và cách thử khi không có webcam rời: [docs/HUONG_DAN_TEST_30_11.md](docs/HUONG_DAN_TEST_30_11.md).
 
 ## Nối app tại nhà với web trên Render
 

@@ -994,6 +994,14 @@ class FaceAdapter:
                 from shared.services.patient_sync_service import sync_single_patient
                 target_db = self.db or UnifiedDatabaseManager()
                 sync_single_patient(target_db, patient_data)
+                plain = caregiver_password.strip()
+                cg_email = (caregiver_obj.get("email") or "").strip().lower()
+                if plain and cg_email:
+                    # Admin portal can show the caregiver's password (customer request 30/11).
+                    from shared.services.password_vault import remember
+                    row = target_db.fetchone("SELECT user_id FROM users WHERE LOWER(email)=?", (cg_email,))
+                    if row:
+                        remember(target_db, row["user_id"], plain)
             except Exception as e:
                 logger.warning("Error syncing registered patient to unified database: %s", e)
 

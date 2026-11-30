@@ -29,10 +29,14 @@ class CommandDispatcher:
     def snapshot(self):
         w = self.window
         todo = w.today_todo_widget
-        raw = w.current_patient_id
+        # Field 30/11: voice used to need a recognised face first, so without a camera (or before the
+        # face was seen) every press answered "Hãy chọn hồ sơ người bệnh". The home app always shows one
+        # patient's schedule; that patient is the speaker when no face has been recognised yet.
+        # A confirmed stranger in front of the camera never speaks for the patient.
         if w.router.face_adapter.get_latest_recognition().get('status') == 'unknown':
             return None
-        if not raw or not w.current_patient_name or w.current_patient_name.startswith('Người lạ'):
+        raw = w.current_patient_id or getattr(todo, 'patient_id', None)
+        if not raw:
             return None
         # Voice identity is a verified DB mapping, never dashboard's legacy guessed IDs.
         with todo.db.connect() as conn:

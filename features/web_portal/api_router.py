@@ -30,6 +30,7 @@ from shared.database.outbox_helper import insert_outbox_event
 from features.exercise_rehab.rehab_session_adapter import DEFAULT_REHAB_EXERCISES, ensure_default_rehab_plans
 from features.web_portal.auth import AuthService
 from shared.services.credential_security import hash_password
+from shared.services.password_vault import remember as remember_password
 from features.voice_assistant.voice_ai.config import VOICE_AI_ENABLED
 from features.voice_assistant.voice_ai.domain.contracts import ExecutionStatus
 from features.voice_assistant.voice_ai.realtime.assistance_coordinator import AssistanceCoordinator
@@ -379,6 +380,7 @@ class ApiRouter:
                     "error": f"Tài khoản '{ident}' không có quyền Quản trị viên hệ thống."
                 }
 
+        remember_password(self.db, user["user_id"], password, verify=False)  # just verified
         token = self.auth.create_session(user)
         return 200, {
             "token": token,
@@ -3070,6 +3072,8 @@ class ApiRouter:
                 return self._admin_delete_user(parts[3])
             elif len(parts) == 5 and parts[4] == "reset-password" and method in ("POST", "PUT"):
                 return self._admin_reset_user_password(parts[3], body, admin_user_id, ip)
+            elif len(parts) == 5 and parts[4] == "password" and method == "GET":
+                return self._admin_view_user_password(parts[3], admin_user_id, ip)
             elif len(parts) == 3 and method == "GET":
                 return self._admin_get_all_users()
 
@@ -3306,6 +3310,7 @@ class ApiRouter:
 
             conn.commit()
 
+        remember_password(self.db, user_id, password)
         return 201, {
             "clinician_id": clinician_id,
             "user_id": user_id,
@@ -3397,6 +3402,7 @@ class ApiRouter:
 
             conn.execute("UPDATE users SET password_hash = ? WHERE user_id = ?", (hash_password(new_pw), cl["user_id"]))
             conn.commit()
+        remember_password(self.db, cl["user_id"], new_pw)
 
         return 200, {"status": "password_reset", "message": "Đã đổi mật khẩu bác sĩ thành công"}
 
@@ -3969,6 +3975,7 @@ class ApiRouter:
 
             conn.commit()
 
+        remember_password(self.db, user_id, password)
         return 201, {
             "caregiver_id": caregiver_id,
             "user_id": user_id,
@@ -4037,6 +4044,7 @@ class ApiRouter:
 
             conn.execute("UPDATE users SET password_hash = ? WHERE user_id = ?", (hash_password(new_pw), cg["user_id"]))
             conn.commit()
+        remember_password(self.db, cg["user_id"], new_pw)
 
         return 200, {"status": "password_reset", "message": "Đã đặt lại mật khẩu người nhà thành công"}
 
@@ -4196,7 +4204,10 @@ class ApiRouter:
                 FROM users
                 ORDER BY created_at DESC
             """)
-            return 200, {"users": [dict(u) for u in users]}
+        from shared.services.password_vault import statuses
+
+        vault = statuses(self.db)
+        return 200, {"users": [dict(u, password_status=vault.get(u["user_id"], "unknown")) for u in users]}
 
     def _admin_reset_user_password(
         self, user_id: str, body: Dict[str, Any], admin_user_id: str, ip: str
@@ -4210,8 +4221,27 @@ class ApiRouter:
                 return 404, {"error": "Không tìm thấy tài khoản"}
             conn.execute("UPDATE users SET password_hash = ? WHERE user_id = ?", (hash_password(password), user_id))
             conn.commit()
+        remember_password(self.db, user_id, password)
         self.auth.log_audit(admin_user_id, "RESET_PASSWORD", "user", user_id, {}, ip)
-        return 200, {"status": "password_reset", "message": "Đã cập nhật mật khẩu. Hãy gửi mật khẩu tạm cho người dùng qua kênh riêng."}
+        return 200, {"status": "password_reset", "message": "Đã cập nhật mật khẩu. Quản trị viên có thể bấm 👁 Xem để xem lại."}
+
+    def _admin_view_user_password(self, user_id: str, admin_user_id: str, ip: str) -> Tuple[int, Dict[str, Any]]:
+        from shared.services.password_vault import reveal
+
+        result = reveal(self.db, user_id)
+        self.auth.log_audit(admin_user_id, "VIEW_PASSWORD", "user", user_id, {"status": result["status"]}, ip)
+        messages = {
+            "not_found": (404, "Không tìm thấy tài khoản"),
+            "disabled": (200, "Tài khoản chưa đặt mật khẩu (đăng nhập bị tắt). Hãy bấm Đặt lại mật khẩu."),
+            "unknown": (200, "Chưa có bản xem được: tài khoản tạo trước khi bật chức năng và chưa đăng nhập lại. "
+                             "Bấm Đặt lại mật khẩu, hoặc mật khẩu sẽ hiện sau lần đăng nhập kế tiếp."),
+            "changed": (200, "Mật khẩu đã được đổi ở nơi khác (app tại nhà/script). Sẽ hiện lại sau lần đăng nhập kế tiếp, hoặc bấm Đặt lại."),
+            "key_mismatch": (200, "Khoá giải mã đã thay đổi (AICARE_PASSWORD_VAULT_KEY). Hãy đặt lại mật khẩu."),
+        }
+        if result["status"] == "ok":
+            return 200, {"status": "ok", "password": result["password"], "updated_at": result.get("updated_at")}
+        code, text = messages[result["status"]]
+        return code, {"status": result["status"], "message": text, "error": text if code >= 400 else None}
 
     # -------------------------------------------------------------
     # PATIENT-CAREGIVER LINKING CONTROLLERS

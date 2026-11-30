@@ -30,3 +30,6 @@ av==18.1.0
 sounddevice==0.5.6
 pyttsx3>=2.90
 google-genai==2.29.0
+
+# Admin-viewable password copies (shared/services/password_vault.py)
+cryptography>=42

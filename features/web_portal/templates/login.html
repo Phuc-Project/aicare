@@ -282,6 +282,9 @@
         Đăng Nhập Cổng Người Nhà
       </button>
     </form>
+    <p style="text-align:center; margin-top:14px; font-size:14px;">
+      <a href="/login?next=/home" style="color:#24596A; font-weight:600;">📱 Dùng điện thoại/laptop làm thiết bị tại nhà (camera + giọng nói)</a>
+    </p>
 
     <details class="login-help">
       <summary>Hướng dẫn đăng nhập</summary>
@@ -382,7 +385,10 @@
         const data = await res.json();
         if (res.ok && data.token) {
           localStorage.setItem("auth_token", data.token);
-          if (data.user.role === "admin") {
+          const nextPage = new URLSearchParams(location.search).get("next");
+          if (nextPage === "/home" && data.user.role !== "clinician") {
+            window.location.href = "/home";
+          } else if (data.user.role === "admin") {
             window.location.href = "/admin";
           } else if (data.user.role === "clinician") {
             window.location.href = "/clinician";

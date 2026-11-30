@@ -103,7 +103,9 @@ class VoiceSessionController(QObject):
         try:
             if self.session:
                 current = self.context_provider()
-                identity_changed = not current or current.get('patient_id') != self.context.get('patient_id')
+                # A momentary empty snapshot (face lost for a frame, data refresh) must not cut the elder off
+                # mid-sentence; only a different patient cancels the recording.
+                identity_changed = bool(current) and current.get('patient_id') != self.context.get('patient_id')
                 # Refreshing doses/plans must not close a live microphone.
                 # Full context is still checked before any transcript is routed.
                 if identity_changed:
@@ -137,7 +139,12 @@ class VoiceSessionController(QObject):
                         self.release_tts()
                         self.transcript_captured.emit(payload, context)
                         self.change('review', payload['transcript'] or 'Chưa nghe rõ; hãy dùng nút bấm.')
-                        context_valid = self.context_provider() == context
+                        current = self.context_provider()
+                        # Doses/tab may refresh while the elder speaks; route with the fresh snapshot of the
+                        # same patient instead of dropping the command as "ngữ cảnh đã đổi".
+                        if current and context and current.get('patient_id') == context.get('patient_id'):
+                            context = current
+                        context_valid = current == context
                         if context_valid and payload.get('status') == 'completed':
                             payload['is_final'] = True
                             self.transcript_ready.emit(payload, context)

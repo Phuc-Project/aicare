@@ -78,6 +78,11 @@ def handle_ai_route(db, auth, method: str, rest: list[str], query: dict, body: d
             store.set_settings(patient_id, feature, value.model_dump(mode="json"), user_id)
             return 200, {"feature": feature, "config": value.model_dump(mode="json")}
 
+    if rest and rest[0] in ("device", "home"):
+        from shared.ai_runtime.home_web import handle_home_route
+
+        return handle_home_route(db, auth, method, rest, query, body, patient_id, user_id)
+
     if method == "POST" and len(rest) == 3 and rest[0] == "fall" and rest[2] == "label":
         label = body.get("label")
         if label is not None and label not in FALL_LABELS:

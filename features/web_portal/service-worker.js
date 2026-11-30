@@ -1,5 +1,5 @@
-const CACHE = "aicare-shell-v1";
-const SHELL = ["/login", "/caregiver", "/clinician", "/admin", "/assets/portal-theme.css", "/manifest.json", "/assets/aicare-icon.svg"];
+const CACHE = "aicare-shell-v2";
+const SHELL = ["/login", "/caregiver", "/clinician", "/admin", "/home", "/assets/portal-theme.css", "/manifest.json", "/assets/aicare-icon.svg"];
 self.addEventListener("install", event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL))));
 self.addEventListener("activate", event => event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key))))));
 self.addEventListener("fetch", event => {

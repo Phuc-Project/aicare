@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import sys
-import threading
 import time
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -205,9 +204,6 @@ class DashboardWindow(QMainWindow):
         self.current_source_mode = "camera"
         # Initialize CameraManager Singleton
         self.camera_manager = CameraManager.get_instance(camera_index=CAMERA_INDEX)
-        self._evidence_writer = None
-        self._evidence_path = None
-        self._evidence_lock = threading.Lock()
         self.camera_manager.register_processor(self._process_video_frame)
         self.camera_manager.frame_ready.connect(self._on_frame_ready)
 
@@ -334,10 +330,6 @@ class DashboardWindow(QMainWindow):
         self.btn_camera_source.setMinimumHeight(36)
         self.btn_camera_source.clicked.connect(self._configure_camera_source)
         lay_header.addWidget(self.btn_camera_source)
-        self.btn_record_evidence = QPushButton("🔴 Quay Video Minh Chứng")
-        self.btn_record_evidence.setMinimumHeight(36)
-        self.btn_record_evidence.clicked.connect(self._toggle_evidence_recording)
-        lay_header.addWidget(self.btn_record_evidence)
 
         # Digital Clock
         self.lbl_clock = QLabel(datetime.now().strftime("%H:%M:%S | %d/%m/%Y"))
@@ -713,9 +705,7 @@ class DashboardWindow(QMainWindow):
             annotated_frame = self.router.emotion_adapter.draw_emotion_badge(
                 annotated_frame, emo_res["emotion_vi"], emo_res["confidence"]
             )
-            result = self._draw_medication_banner(annotated_frame, skeleton=False)  # rehab draws its own skeleton
-            self._record_evidence_frame(result)
-            return result
+            return self._draw_medication_banner(annotated_frame, skeleton=False)  # rehab draws its own skeleton
         else:
             # 1. Real-time Emotion Recognition on clean frame
             emo_res = self.router.emotion_adapter.process_frame(frame)
@@ -728,53 +718,7 @@ class DashboardWindow(QMainWindow):
             annotated_frame = self.router.emotion_adapter.draw_emotion_badge(
                 annotated_frame, emo_res["emotion_vi"], emo_res["confidence"]
             )
-            result = self._draw_medication_banner(annotated_frame)
-            self._record_evidence_frame(result)
-            return result
-
-    def _toggle_evidence_recording(self) -> None:
-        """Start or stop an MP4 recording of the processed camera preview."""
-        with self._evidence_lock:
-            writer = self._evidence_writer
-            if writer is not None:
-                writer.release()
-                self._evidence_writer = None
-        if writer is not None:
-            self.btn_record_evidence.setText("🔴 Quay Video Minh Chứng")
-            self.status_bar_lbl.setText(f"Đã lưu video minh chứng: {self._evidence_path}")
-            return
-        from shared.config import DATA_DIR
-        output_dir = DATA_DIR / "evidence_videos"
-        output_dir.mkdir(parents=True, exist_ok=True)
-        self._evidence_path = output_dir / f"aicare_evidence_{datetime.now().strftime('%Y%m%d_%H%M%S')}.mp4"
-        frame = self.camera_manager.get_latest_frame()
-        if frame is None:
-            QMessageBox.warning(self, "Camera chưa sẵn sàng", "Hãy đợi camera có hình rồi bắt đầu quay.")
-            return
-        h, w = frame.shape[:2]
-        writer = cv2.VideoWriter(str(self._evidence_path), cv2.VideoWriter_fourcc(*"mp4v"), 20.0, (w, h))
-        if not writer.isOpened():
-            writer.release()
-            QMessageBox.warning(self, "Không thể quay video", "Không mở được bộ mã hóa MP4 trên máy này.")
-            return
-        with self._evidence_lock:
-            self._evidence_writer = writer
-        self.btn_record_evidence.setText("⏹ Dừng quay minh chứng")
-        self.status_bar_lbl.setText(f"Đang ghi video minh chứng vào {output_dir}")
-
-    def _record_evidence_frame(self, frame: np.ndarray) -> None:
-        if frame is None:
-            return
-        with self._evidence_lock:
-            writer = self._evidence_writer
-            if writer is None:
-                return
-            try:
-                writer.write(frame)
-            except Exception:
-                logger.exception("Could not write evidence video frame")
-                writer.release()
-                self._evidence_writer = None
+            return self._draw_medication_banner(annotated_frame)
 
     def _draw_medication_banner(self, frame: np.ndarray, skeleton: bool = True) -> np.ndarray:
         """Skeleton + posture label, hand landmarks and their path during a medication window (from the AI
@@ -1510,10 +1454,6 @@ class DashboardWindow(QMainWindow):
             self.ai_core = None
         if getattr(self, "medication_panel", None) is not None:
             self.medication_panel.shutdown()
-        with self._evidence_lock:
-            if self._evidence_writer is not None:
-                self._evidence_writer.release()
-                self._evidence_writer = None
         self.camera_manager.stop_camera()
         self.camera_manager.unregister_processor(self._process_video_frame)
         event.accept()

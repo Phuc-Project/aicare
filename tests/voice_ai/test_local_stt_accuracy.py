@@ -53,7 +53,7 @@ def test_quiet_signal_amplification_bounded_without_changing_waveform():
     assert prepared.dtype==np.float32
 
 
-@pytest.mark.parametrize('audio',[np.array([],dtype=np.float32),np.array([np.nan]),np.ones((2,2)),np.ones(480001),np.array([1.1])])
+@pytest.mark.parametrize('audio',[np.array([],dtype=np.float32),np.array([np.nan]),np.ones((2,2)),np.ones(480001),np.array([2.5])])
 def test_invalid_audio_never_reaches_decoder(audio):
     engine=engine_with_segments([])
     with pytest.raises(ValueError): engine.transcribe(audio)
@@ -101,3 +101,11 @@ def test_model_loaded_with_cpu_and_decoder_configuration(tmp_path, monkeypatch):
     assert factory.call_args.kwargs['decoding_method']=='modified_beam_search'
     with pytest.raises(ValueError, match='VOICE_DEVICE'):
         LocalSttEngine(VoiceConfig(str(tmp_path), device='cuda'))
+
+
+def test_loud_resampled_speech_is_decoded_not_refused():
+    """Field 30/11: loud speech overshoots 1.0 after 44.1k->16k resampling; it must still be decoded."""
+    engine=engine_with_segments([segment('Tôi đã uống thuốc rồi')])
+    result=engine.transcribe(speech()*1.15)
+    assert result['status']=='completed'
+    engine.model.decode_stream.assert_called_once()

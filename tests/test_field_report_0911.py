@@ -112,8 +112,8 @@ def test_recording_stops_by_itself_after_the_sentence():
     speech = 0.2 * np.sin(2 * np.pi * 180 * t) * (1 + 0.5 * np.sin(2 * np.pi * 4 * t))
     chunks = [c for part in (noise(0.5), speech, noise(0.5)) for c in np.array_split(part, max(1, len(part) // 800))]
     r = _recorder_with(chunks)
-    assert r.auto_stop() is None  # 0.5 s after the voice: still listening
-    r = _recorder_with(chunks + list(np.array_split(noise(0.6), 12)))
+    assert r.auto_stop() is None  # 0.5 s after the voice: still listening (elders pause between words)
+    r = _recorder_with(chunks + list(np.array_split(noise(0.9), 18)))
     assert r.auto_stop() == "end"
 
 

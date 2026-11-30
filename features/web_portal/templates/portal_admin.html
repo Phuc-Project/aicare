@@ -679,7 +679,7 @@
       <div class="card-header-bar">
         <div class="card-title-group">
           <h2>🔑 Tất cả tài khoản</h2>
-          <p>Mật khẩu được lưu bằng hash một chiều nên không thể xem lại. Quản trị viên có thể đặt lại mật khẩu và gửi thông tin tạm qua kênh riêng.</p>
+          <p>Bấm <b>👁 Xem</b> để hiện mật khẩu của tài khoản (mỗi lần xem được ghi vào nhật ký kiểm toán). Tài khoản cũ chưa có bản xem được sẽ hiện sau lần đăng nhập kế tiếp, hoặc bấm 🔑 Đặt lại.</p>
         </div>
         <button class="btn-secondary" onclick="loadAllAccounts()">🔄 Tải lại</button>
       </div>
@@ -1348,8 +1348,28 @@
       body.innerHTML = allAccounts.map(user => `<tr>
         <td>${escapeHtml(user.email || "")}</td><td>${escapeHtml(user.full_name || "")}</td>
         <td>${escapeHtml(user.role || "")}</td><td>${Number(user.is_active) ? "🟢 Hoạt động" : "🔒 Đã khóa"}</td>
-        <td>🔒 Được bảo vệ</td><td><button class="btn-secondary" onclick="resetAccountPassword('${encodeURIComponent(user.user_id)}')">🔑 Đặt lại mật khẩu</button></td>
+        <td id="pw_${escapeHtml(user.user_id)}">${passwordCell(user)}</td><td><button class="btn-secondary" onclick="resetAccountPassword('${encodeURIComponent(user.user_id)}')">🔑 Đặt lại mật khẩu</button></td>
       </tr>`).join("") || '<tr><td colspan="6">Chưa có tài khoản.</td></tr>';
+    }
+
+    function passwordCell(user) {
+      const id = encodeURIComponent(user.user_id);
+      const note = {ok: "", changed: " <small>(đã đổi ở nơi khác)</small>", unknown: " <small>(chưa có bản xem)</small>",
+                    disabled: " <small>(chưa đặt)</small>"}[user.password_status] ?? "";
+      return `<span class="pw-mask">••••••••</span>${note} <button class="btn-secondary" style="padding:4px 10px" onclick="revealAccountPassword('${id}', this)">👁 Xem</button>`;
+    }
+
+    async function revealAccountPassword(encodedId, button) {
+      const userId = decodeURIComponent(encodedId);
+      const cell = button.closest("td");
+      if (cell.dataset.shown === "1") { cell.dataset.shown = ""; cell.innerHTML = passwordCell(allAccounts.find(u => u.user_id === userId) || {user_id: userId}); return; }
+      const result = await apiCall(`/api/admin/users/${encodeURIComponent(userId)}/password`);
+      if (result && result.status === "ok") {
+        cell.dataset.shown = "1";
+        cell.innerHTML = `<code style="user-select:all; font-size:14px; background:#F1F5F9; padding:3px 8px; border-radius:6px;">${escapeHtml(result.password)}</code> <button class="btn-secondary" style="padding:4px 10px" onclick="revealAccountPassword('${encodedId}', this)">🙈 Ẩn</button>`;
+      } else {
+        showToast(result?.message || result?.error || "Không xem được mật khẩu.", "danger");
+      }
     }
 
     async function resetAccountPassword(encodedId) {
@@ -1358,7 +1378,7 @@
       if (password === null) return;
       if (password.length < 12) { showToast("Mật khẩu mới cần có ít nhất 12 ký tự.", "danger"); return; }
       const result = await apiCall(`/api/admin/users/${encodeURIComponent(userId)}/reset-password`, "POST", {new_password: password});
-      if (result && result.status === "password_reset") showToast(result.message, "success");
+      if (result && result.status === "password_reset") { showToast(result.message, "success"); loadAllAccounts(); }
       else showToast(result?.error || "Không thể đặt lại mật khẩu.", "danger");
     }
 

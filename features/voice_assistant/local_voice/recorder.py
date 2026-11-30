@@ -7,7 +7,7 @@ from math import gcd
 
 # Automatic end of utterance (field 09/11: "chưa thấy nó nhận được lời nói" — the old flow recorded until
 # the elder pressed "Dừng", up to 30 s, so nothing seemed to happen after speaking).
-END_SILENCE_S = 0.9     # stop this long after the voice stops
+END_SILENCE_S = 1.2     # stop this long after the voice stops (elders pause between words)
 NO_SPEECH_S = 7.0       # stop when nobody speaks at all
 MIN_SPEECH_S = 0.25     # voiced time needed before an utterance counts
 CALIBRATE_S = 0.25      # first part of the recording estimates the room noise
@@ -45,7 +45,8 @@ class AudioRecorder:
         if self._floor is None:
             self._noise.append(rms)
             if self._elapsed >= CALIBRATE_S:
-                self._floor = float(np.median(self._noise))
+                # Low percentile and a cap: an elder who starts talking at once must not become the "noise".
+                self._floor = min(0.02, float(np.percentile(self._noise, 20)))
             return
         threshold = max(0.008, self._floor * 3.0)
         if rms > threshold:
@@ -120,8 +121,10 @@ class AudioRecorder:
         # A few clipped samples (a cough, a tap on the table) must not throw the utterance away.
         if np.mean(np.abs(audio) >= .9999) > 0.02:
             raise ValueError('Micro quá to (bị rè); hãy giảm âm lượng micro trong Windows')
-        audio = np.clip(audio, -0.999, 0.999)
         if self.rate != 16000:
             divisor = gcd(self.rate, 16000)
             audio = resample_poly(audio, 16000 // divisor, self.rate // divisor)
+        # Clip after resampling: the resampling filter rings above 1.0 on loud speech (field 30/11: every
+        # loud recording was rejected by the engine as "bị clipping").
+        audio = np.clip(audio, -0.999, 0.999)
         return np.asarray(audio[:int(self.max_seconds * 16000)], dtype=np.float32)
