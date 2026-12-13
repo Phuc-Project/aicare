@@ -89,6 +89,7 @@
         <span class="pill" id="netPill">Máy chủ: —</span>
       </div>
       <div class="status" id="camStatus">Video không rời khỏi máy: chỉ toạ độ khung xương/bàn tay được gửi lên máy chủ.</div>
+      <div class="status">Để nghe nhắc thuốc và theo dõi bằng camera, giữ trang này mở, bật âm lượng và cho phép camera, thông báo khi trình duyệt hỏi.</div>
     </section>
 
     <div style="display:grid; gap:12px; align-content:start;">
@@ -127,6 +128,7 @@ if (!token) location.href = "/login?next=/home";
 
 const state = { pid: null, running: false, stream: null, vision: null, pose: null, face: null, hand: null,
                 holistic: false, observations: [], frames: [], lastPoseAt: 0, afterCommand: 0, primed: false,
+                autoWakeAttempted: false,
                 lastAlertId: null, doses: [] };
 
 async function api(path, method = "GET", body = null) {
@@ -141,6 +143,7 @@ async function api(path, method = "GET", body = null) {
 setInterval(() => { $("clock").textContent = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }); }, 1000);
 
 function speak(text) {
+  text = String(text).replace(/[\x00-\x1f]/g, "");
   $("reply").textContent = text;
   if (!("speechSynthesis" in window)) return;
   const u = new SpeechSynthesisUtterance(text);
@@ -163,7 +166,7 @@ async function loadPatients() {
   state.pid = list.some(p => p.patient_id === saved) ? saved : list[0].patient_id;
   sel.value = encodeURIComponent(state.pid);
   sel.onchange = () => { state.pid = decodeURIComponent(sel.value); localStorage.setItem("home_patient", state.pid);
-                         state.primed = false; state.afterCommand = 0; loadDoses(); };
+                         state.primed = false; state.afterCommand = 0; state.autoWakeAttempted = false; loadDoses(); };
   loadDoses();
 }
 function escapeHtml(v) { return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
@@ -281,8 +284,11 @@ async function loadVision() {
 $("sourceSelect").onchange = () => { if ($("sourceSelect").value === "file") $("videoFile").click(); };
 $("videoFile").onchange = () => { if ($("videoFile").files[0]) $("camStatus").textContent = `Đã chọn: ${$("videoFile").files[0].name}`; };
 
-$("btnStart").onclick = async () => {
+$("btnStart").onclick = async event => {
   if (!state.pid) return speak("Chưa có hồ sơ người cao tuổi để theo dõi.");
+  if (event?.isTrusted && "Notification" in window && Notification.permission === "default") {
+    Promise.resolve(Notification.requestPermission()).catch(() => {});
+  }
   $("btnStart").disabled = true;
   try {
     await loadVision();
@@ -397,16 +403,40 @@ async function pollCommands() {
     if (!r || r.error) return;
     const cmds = r.commands || [];
     if (cmds.length) state.afterCommand = cmds[cmds.length - 1].command_id;
-    // Lần đầu chỉ lấy mốc, không đọc lại các câu cũ.
-    if (state.primed) for (const c of cmds) if (c.kind === "speak" && c.payload?.text) speak(c.payload.text);
+    // First load skips only stale backlog; a reminder created just before opening is still due.
+    for (const c of cmds) {
+      if (c.kind !== "speak" || !c.payload?.text) continue;
+      const age = Date.now() - Date.parse(c.created_at_utc || "");
+      if (!state.primed && Number.isFinite(age) && age > 120000) continue;
+      speak(c.payload.text);
+      if (/đến giờ uống thuốc/i.test(c.payload.text)) {
+        const cleanText = c.payload.text.replace(/[\x00-\x1f]/g, "");
+        const reminder = $("medBanner");
+        if (!reminder.querySelector("button")) {
+          reminder.textContent = cleanText;
+          reminder.classList.add("show");
+        }
+        if ("Notification" in window && Notification.permission === "granted") {
+          try { new Notification("Nhắc uống thuốc", { body: cleanText }); } catch {}
+        }
+      }
+    }
     state.primed = true;
     const holistic = !!r.monitoring?.holistic;
+    if (holistic && !state.running && !state.autoWakeAttempted &&
+        document.visibilityState === "visible" && $("sourceSelect").value !== "file") {
+      state.autoWakeAttempted = true;
+      $("btnStart").click();
+    }
+    if (!holistic) state.autoWakeAttempted = false;
     if (holistic && !state.holistic && state.makeHolistic) { await state.makeHolistic(); }
     state.holistic = holistic && !!state.face;
     $("modePill").textContent = state.holistic ? "Chế độ: giám sát uống thuốc (tay + miệng)" : "Chế độ: tư thế";
     const banner = $("medBanner");
     if (holistic && !banner.querySelector("button")) {
-      banner.textContent = "💊 Đến giờ uống thuốc: cầm thuốc bằng tay phải → đưa lên miệng → há miệng. Camera sẽ ghi nhận.";
+      banner.textContent = state.running
+        ? "💊 Đến giờ uống thuốc: cầm thuốc bằng tay phải → đưa lên miệng → há miệng. Camera sẽ ghi nhận."
+        : "💊 Đến giờ uống thuốc. Bấm “Bắt đầu theo dõi” nếu trình duyệt chưa tự bật camera.";
       banner.classList.add("show");
     } else if (!holistic && !banner.querySelector("button")) banner.classList.remove("show");
   } catch {}

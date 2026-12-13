@@ -20,7 +20,7 @@ from tests.ai_features.test_medication_intake import MOUTH, AWAY, face, hand
 UTC = timezone.utc
 PID = "pat_cloud_1"
 KEY = "device-key-cloud-0123456789"
-T0 = datetime(2026, 11, 7, 3, 0, tzinfo=UTC).timestamp()  # 10:00 in Hà Nội
+T0 = datetime.now(UTC).replace(hour=3, minute=0, second=0, microsecond=0).timestamp()  # 10:00 in Hà Nội today
 
 
 class Clock:
