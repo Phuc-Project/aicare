@@ -15,6 +15,8 @@ Environment
     AICARE_BOOTSTRAP_CAREGIVER  "email|password|Full name|patient_id": creates that caregiver account at boot
                             if it does not exist yet (useful on hosts without a persistent disk)
     AICARE_BOOTSTRAP_CLINICIAN  "email|password|Full name|patient_id": same for a doctor account
+    AICARE_DEMO_PASSWORD    (>= 12 characters) recreates the 9 customer demo accounts (admin, 2 elders, 3 family,
+                            3 doctors) with this one password at every boot. Demo/test servers only.
     EMAIL_USERNAME / EMAIL_PASSWORD / EMAIL_HOST / EMAIL_PORT   caregiver email alerts (SMTP)
     AICARE_KEEPALIVE        1 = request our own public URL every 10 minutes so a Render Free instance never
                             spins down (spin-down wipes the /tmp database). Uses the workspace's Free hours
@@ -160,7 +162,10 @@ def main() -> None:
     db = UnifiedDatabaseManager()
     applied = Migrator(db).apply_all()
     log.info("Database %s ready (%d migrations checked)", db.db_path, len(applied))
-    ensure_admin_password(db)
+    from shared.services.demo_accounts import ensure_demo_accounts
+
+    ensure_demo_accounts(db, os.getenv("AICARE_DEMO_PASSWORD", ""))
+    ensure_admin_password(db)  # an explicit AICARE_ADMIN_PASSWORD wins over the demo password
     ensure_bootstrap_caregiver(db)
     ensure_bootstrap_clinician(db)
 

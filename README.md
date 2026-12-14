@@ -85,6 +85,7 @@ Các biến môi trường:
 | `AICARE_ADMIN_PASSWORD` | Mật khẩu tài khoản `admin@unifiedcare.local` (ít nhất 12 ký tự) |
 | `AICARE_BOOTSTRAP_CAREGIVER` | `email\|mật khẩu\|Họ tên\|patient_001`: tạo sẵn tài khoản người nhà khi server khởi động |
 | `AICARE_BOOTSTRAP_CLINICIAN` | `email\|mật khẩu\|Họ tên\|patient_001`: tạo sẵn tài khoản bác sĩ phụ trách bệnh nhân đó |
+| `AICARE_DEMO_PASSWORD` | Chỉ dùng cho máy demo/thử nghiệm (ít nhất 12 ký tự): mỗi lần server khởi động, tạo lại đủ 9 tài khoản demo (admin, 2 cụ, 3 người nhà, 3 bác sĩ) với cùng mật khẩu này và đúng liên kết người nhà/bác sĩ. Danh sách trong `shared/services/demo_accounts.py` |
 | `AICARE_DEVICE_KEYS` | `khoá:patient_001` cho app tại nhà (khoá dài ít nhất 16 ký tự) |
 | `EMAIL_USERNAME`, `EMAIL_PASSWORD` | Gmail và App Password để gửi email cảnh báo |
 | `AICARE_PASSWORD_VAULT_KEY` | Khoá Fernet cho bản mật khẩu mã hoá mà admin xem được (không đặt thì tự tạo tệp `.password_vault.key` cạnh database) |

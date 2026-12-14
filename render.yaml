@@ -26,6 +26,9 @@ services:
         sync: false
       - key: AICARE_BOOTSTRAP_CLINICIAN
         sync: false
+      # Demo/test only: >= 12 characters, recreates the 9 customer demo accounts with this password at boot.
+      - key: AICARE_DEMO_PASSWORD
+        sync: false
       - key: AICARE_DEVICE_KEYS
         sync: false
       - key: AICARE_PASSWORD_VAULT_KEY
