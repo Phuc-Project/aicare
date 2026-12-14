@@ -68,7 +68,9 @@ class VoiceSessionController(QObject):
             self.change('idle', 'Không đọc được ngữ cảnh; hãy dùng nút bấm.')
             return
         if not context or not context.get('patient_id'):
-            self.change('idle', 'Hãy chọn hồ sơ người bệnh trước khi nói.')
+            owner = getattr(self.context_provider, '__self__', None)
+            reason = getattr(owner, 'block_reason', '') or 'Hãy chọn hồ sơ người bệnh trước khi nói.'
+            self.change('idle', reason)
             return
         from features.voice_assistant.voice_ai.audio.tts_player import get_tts_coordinator
         get_tts_coordinator().suspend_for_recording(True)
@@ -77,6 +79,11 @@ class VoiceSessionController(QObject):
         self.change('starting', 'Đang mở micro...')
         if not self.send('record', self.session):
             self.cancel()
+
+    @staticmethod
+    def _unheard(payload):
+        hint = payload.get('hint') if isinstance(payload, dict) else None
+        return hint or 'Chưa nghe rõ. Bác nói lại chậm, rõ, cách micro khoảng 30–50 cm; hoặc dùng nút bấm.'
 
     def stop(self):
         if self.state == 'recording':
@@ -138,7 +145,7 @@ class VoiceSessionController(QObject):
                         self.session = None
                         self.release_tts()
                         self.transcript_captured.emit(payload, context)
-                        self.change('review', payload['transcript'] or 'Chưa nghe rõ; hãy dùng nút bấm.')
+                        self.change('review', payload['transcript'] or self._unheard(payload))
                         current = self.context_provider()
                         # Doses/tab may refresh while the elder speaks; route with the fresh snapshot of the
                         # same patient instead of dropping the command as "ngữ cảnh đã đổi".
@@ -151,7 +158,7 @@ class VoiceSessionController(QObject):
                         if not context_valid:
                             self.review_message = 'Đã nhận văn bản; ngữ cảnh đã đổi nên chưa thực hiện lệnh. Hãy nói lại để gửi yêu cầu.'
                         self.state = 'idle'
-                        self.changed.emit('idle', self.review_message or payload['transcript'] or 'Chưa nghe rõ; hãy dùng nút bấm.')
+                        self.changed.emit('idle', self.review_message or payload['transcript'] or self._unheard(payload))
                     elif kind == 'error':
                         self.session = None
                         self.release_tts()

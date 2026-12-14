@@ -4,6 +4,8 @@ import time
 from features.voice_assistant.local_voice.engine import LocalSttEngine
 from features.voice_assistant.local_voice.recorder import AudioRecorder
 
+CLIP_HINT_RATIO = 0.02  # share of clipped samples above which an empty result is blamed on the micro level
+
 
 def run_worker(config, commands, events):
     recorder = AudioRecorder(config.max_seconds)
@@ -51,6 +53,9 @@ def run_worker(config, commands, events):
                     deadline = None
                     events.put(('transcribing', token, None))
                     result = engine.transcribe(audio, token)
+                    if not result.get('transcript') and recorder.clip_ratio > CLIP_HINT_RATIO:
+                        result['hint'] = ('Micro thu quá to (bị rè). Vào Cài đặt âm thanh Windows > Micro, '
+                                          'giảm Microphone Boost hoặc âm lượng micro rồi thử lại.')
                     events.put(('result', token, result))
                     session = None
             except Exception as exc:

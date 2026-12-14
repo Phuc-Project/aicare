@@ -22,6 +22,7 @@ class AudioRecorder:
         self.frames = 0
         self.error = None
         self.device_name = ''
+        self.clip_ratio = 0.0
         self._reset_vad()
 
     def _reset_vad(self):
@@ -80,6 +81,7 @@ class AudioRecorder:
         self.rate = int(device['default_samplerate'])
         sd.check_input_settings(channels=1, dtype='float32', samplerate=self.rate)
         self.chunks, self.frames, self.error = [], 0, None
+        self.clip_ratio = 0.0
         self._reset_vad()
         def capture(indata, frames, timing, status):
             with self.lock:
@@ -118,9 +120,10 @@ class AudioRecorder:
         audio = np.concatenate(chunks)
         if len(audio) < self.rate * .2 or not np.isfinite(audio).all():
             raise ValueError('Bản ghi quá ngắn hoặc không hợp lệ')
-        # A few clipped samples (a cough, a tap on the table) must not throw the utterance away.
-        if np.mean(np.abs(audio) >= .9999) > 0.02:
-            raise ValueError('Micro quá to (bị rè); hãy giảm âm lượng micro trong Windows')
+        # Field 14/12: Realtek laptop micro with "Microphone Boost" clips ordinary speech at 30 cm; the old
+        # "> 2 % clipped -> reject" rule threw away utterances Zipformer still recognises correctly.
+        # Keep the audio, remember how loud it was so an empty transcript can explain why.
+        self.clip_ratio = float(np.mean(np.abs(audio) >= .9999))
         if self.rate != 16000:
             divisor = gcd(self.rate, 16000)
             audio = resample_poly(audio, 16000 // divisor, self.rate // divisor)

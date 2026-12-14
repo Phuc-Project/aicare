@@ -252,6 +252,10 @@ class LocalVoiceWidget(QWidget):
 
     def routing_state(self, state, message):
         if state == 'delivery_status':
+            from features.voice_assistant.local_rules.desktop import READY_MESSAGE
+
+            if message == READY_MESSAGE and getattr(self, '_review_text', None):
+                return  # the 5 s background check must not wipe the answer the elder is reading
             if self.controller and self.controller.state in ('idle', 'unavailable') and not self._routing:
                 self._review_text = message
                 self.status.setText(message)

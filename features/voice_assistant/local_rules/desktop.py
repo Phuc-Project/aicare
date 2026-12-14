@@ -10,6 +10,9 @@ from features.voice_assistant.local_rules.dialogue import Dialogue
 from features.voice_assistant.local_rules.requests import RequestService
 
 
+
+READY_MESSAGE = 'Bộ luật cục bộ đã sẵn sàng.'  # quiet background status; never replaces an answer
+
 class LocalRulesCoordinator(QObject):
     changed = pyqtSignal(str, str)
     resolved = pyqtSignal(object, object, object)
@@ -162,6 +165,13 @@ class LocalRulesCoordinator(QObject):
             self.pending_message = f'“{parsed["original_text"]}” — {question} Nhấn Xác nhận / Hủy hoặc nói Đồng ý / Hủy.'
             self.changed.emit('pending',self.pending_message)
         elif not parsed['actions']:
+            # Field 14/12: "mấy giờ rồi", "hôm nay thứ mấy", "kính của tôi đâu" have no request rule, so the
+            # desktop answered "Chưa hiểu" although the clock/AI answers exist (they were only wired to the
+            # legacy dispatcher path). Ask them before giving up; voice_reply also speaks the answer.
+            reply = None if parsed['clarification'] else self._assistant_reply(parsed)
+            if reply:
+                self.changed.emit('routing_finished', reply)
+                return
             message = parsed['clarification'] or 'Chưa hiểu. Hãy chọn Bác sĩ / Người nhà / Hủy.'
             if parsed['match_level']=='ambiguous':
                 self.dialogue.attempts = previous_attempts
@@ -169,6 +179,15 @@ class LocalRulesCoordinator(QObject):
                 if self.dialogue.attempts>2:
                     message = choices
             self.changed.emit('routing_finished',message)
+
+    @staticmethod
+    def _assistant_reply(parsed):
+        try:
+            from shared.ai_runtime.app_hooks import voice_reply
+
+            return voice_reply(parsed.get('patient_id'), parsed.get('original_text') or '')
+        except Exception:
+            return None
 
     def confirm(self):
         if self.recording_blocked:
@@ -334,7 +353,7 @@ class LocalRulesCoordinator(QObject):
                     if recent:
                         rid=recent['request_id']
                         return [rid],[self.requests.status(rid)]
-                    return 'Bộ luật cục bộ đã sẵn sàng.'
+                    return READY_MESSAGE
                 self._work(reconnect,snapshot,quiet=True)
 
 

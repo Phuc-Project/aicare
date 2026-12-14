@@ -8,6 +8,7 @@ class CommandDispatcher:
         self.window = window
         self.epoch = 0
         self.used = set()
+        self.block_reason = ''  # why snapshot() gave no patient, shown when the micro is pressed
 
     def invalidate(self):
         self.epoch += 1
@@ -33,10 +34,14 @@ class CommandDispatcher:
         # face was seen) every press answered "Hãy chọn hồ sơ người bệnh". The home app always shows one
         # patient's schedule; that patient is the speaker when no face has been recognised yet.
         # A confirmed stranger in front of the camera never speaks for the patient.
+        self.block_reason = ''
         if w.router.face_adapter.get_latest_recognition().get('status') == 'unknown':
+            self.block_reason = ('Camera đang thấy người lạ nên chưa nhận lệnh giọng nói. '
+                                 'Người đã đăng ký đứng trước camera rồi bấm micro lại.')
             return None
         raw = w.current_patient_id or getattr(todo, 'patient_id', None)
         if not raw:
+            self.block_reason = 'Chưa có hồ sơ người cao tuổi trên máy. Hãy đăng ký hoặc chọn hồ sơ trước khi nói.'
             return None
         # Voice identity is a verified DB mapping, never dashboard's legacy guessed IDs.
         with todo.db.connect() as conn:
@@ -47,12 +52,15 @@ class CommandDispatcher:
         elif len(mapped)==1:
             patient = mapped[0]['patient_id']
         else:
+            self.block_reason = f'Hồ sơ "{raw}" chưa có trong cơ sở dữ liệu. Hãy đăng ký lại người cao tuổi.'
             return None
         if todo.patient_id != patient or todo.sync_client.patient_id != patient:
+            self.block_reason = 'Đang tải lịch của người cao tuổi, bác đợi vài giây rồi bấm micro lại.'
             return None
         from features.voice_assistant.transcript_intent.context import read_state
         current = read_state(todo.db, patient)
         if current is None:
+            self.block_reason = 'Chưa đọc được lịch thuốc/bài tập hôm nay, bác đợi vài giây rồi thử lại.'
             return None
         doses, sessions, plans = current['doses'], current['sessions'], current['plans']
         # Entire dose snapshot includes action timestamps and prescription revision.

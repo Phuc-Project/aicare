@@ -74,6 +74,9 @@ from shared.config import DATA_DIR, SHARED_DIR
 
 logger = logging.getLogger("Dashboard")
 
+REHAB_REMINDER_WINDOW_MIN = 60  # announce the rehab time if the app is open any time in this window
+REHAB_REMINDER_REPEAT_MIN = 15  # one spoken repeat this many minutes later while not yet exercised
+
 # Export STYLESHEET for compatibility with apps/desktop/main.py
 STYLESHEET = LIGHT_THEME_STYLESHEET
 
@@ -984,57 +987,83 @@ class DashboardWindow(QMainWindow):
         )
 
     def _check_16h_reminder(self, now_dt: datetime) -> None:
-        """Check scheduled rehab reminder according to configured routine_time (default 16:00)."""
+        """Rehab reminder at the caregiver's time (default 16:00): chime + spoken sentence, then a dialog.
+
+        Field 14/12: the reminder was a silent dialog shown only during the exact minute (or the hour when
+        the time ended in :00), so an elder away from the screen, or an app opened a few minutes late,
+        never heard it. Now it speaks through the speaker anywhere in a REHAB_REMINDER_WINDOW_MIN window
+        and repeats once, spoken only, REHAB_REMINDER_REPEAT_MIN later while the exercise is not done.
+        """
         today_str = now_dt.strftime("%Y-%m-%d")
         rem_time = getattr(self, "routine_time", "16:00")
         try:
             r_hour, r_minute = [int(p) for p in rem_time.split(":")[:2]]
         except Exception:
             r_hour, r_minute = 16, 0
+        minutes_late = (now_dt.hour * 60 + now_dt.minute) - (r_hour * 60 + r_minute)
+        if not 0 <= minutes_late < REHAB_REMINDER_WINDOW_MIN:
+            return
+        first = getattr(self, "_last_16h_alert_date", "") != today_str
+        repeat = (not first and minutes_late >= REHAB_REMINDER_REPEAT_MIN
+                  and getattr(self, "_rehab_repeat_date", "") != today_str)
+        if not (first or repeat) or self._rehab_done_today(today_str):
+            return
+        if repeat:
+            self._rehab_repeat_date = today_str
+            if not getattr(self, "is_routine_mode", False) and not self.btn_stop.isEnabled():
+                self._speak_reminder(f"Nhắc lại: đã quá giờ tập thể dục {rem_time}. "
+                                     "Bác bấm Bắt đầu chuỗi bài tập trên màn hình để tập nhé.")
+            return
 
-        # Trigger if current hour matches (and minute matches or within first 5 mins of reminder)
-        is_time_to_remind = (now_dt.hour == r_hour and now_dt.minute == r_minute) or (now_dt.hour == r_hour and r_minute == 0)
+        self._last_16h_alert_date = today_str
+        arm_t = next((s["target"] for s in self.routine_steps if s["id"] == "arm_raise"), 10)
+        sit_t = next((s["target"] for s in self.routine_steps if s["id"] == "sit_to_stand"), 10)
+        march_t = next((s["target"] for s in self.routine_steps if s["id"] == "marching"), 15)
+        self._speak_reminder(f"Đến giờ tập thể dục rồi. Hôm nay bác tập {arm_t} lần vươn tay, "
+                             f"{sit_t} lần đứng lên ngồi xuống và {march_t} bước đi tại chỗ.")
+        if "--test" in sys.argv:
+            logger.info("Rehab reminder triggered in test mode (dialog suppressed).")
+            return
 
-        if is_time_to_remind and getattr(self, "_last_16h_alert_date", "") != today_str:
-            is_completed = False
-            try:
-                pid = self._resolve_patient_id(self.current_patient_id)
-                with self.unified_db.connect() as conn:
-                    row = conn.fetchone(
-                        "SELECT status FROM rehab_sessions WHERE patient_id = ? AND local_date = ? AND status = 'camera_verified_completed'",
-                        (pid, today_str),
-                    )
-                    if row:
-                        is_completed = True
-            except Exception:
-                pass
+        reply = QMessageBox.question(
+            self,
+            f"⏰ {rem_time} — Giờ Tập Thể Dục Phục Hồi Chức Năng",
+            f"Đã đến {rem_time}!\n\n"
+            f"Chào cụ! Đã đến giờ tập thể dục phục hồi chức năng hôm nay theo kế hoạch người nhà đã đặt.\n"
+            f"Chuỗi bài tập gồm:\n"
+            f"  • Bước 1: {arm_t} lần Vươn tay qua đầu\n"
+            f"  • Bước 2: {sit_t} lần Đứng lên ngồi xuống\n"
+            f"  • Bước 3: {march_t} bước Đi bộ tại chỗ\n\n"
+            f"Camera sẽ tự đếm và báo cáo với Người nhà và Bác sĩ khi cụ tập xong.\n"
+            f"Cụ có muốn bắt đầu chuỗi bài tập ngay bây giờ không?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if reply == QMessageBox.Yes:
+            self._on_start_routine_mode()
 
-            if not is_completed:
-                self._last_16h_alert_date = today_str
-                if "--test" in sys.argv:
-                    logger.info("Rehab reminder triggered in test mode (dialog suppressed).")
-                    return
-
-                arm_t = next((s["target"] for s in self.routine_steps if s["id"] == "arm_raise"), 10)
-                sit_t = next((s["target"] for s in self.routine_steps if s["id"] == "sit_to_stand"), 10)
-                march_t = next((s["target"] for s in self.routine_steps if s["id"] == "marching"), 15)
-
-                reply = QMessageBox.question(
-                    self,
-                    f"⏰ {rem_time} — Giờ Tập Thể Dục Phục Hồi Chức Năng",
-                    f"Đã đến {rem_time}!\n\n"
-                    f"Chào cụ! Đã đến giờ tập thể dục phục hồi chức năng hôm nay theo kế hoạch người nhà đã đặt.\n"
-                    f"Chuỗi bài tập gồm:\n"
-                    f"  • Bước 1: {arm_t} lần Vươn tay qua đầu\n"
-                    f"  • Bước 2: {sit_t} lần Đứng lên ngồi xuống\n"
-                    f"  • Bước 3: {march_t} bước Đi bộ tại chỗ\n\n"
-                    f"Camera sẽ tự đếm và báo cáo với Người nhà và Bác sĩ khi cụ tập xong.\n"
-                    f"Cụ có muốn bắt đầu chuỗi bài tập ngay bây giờ không?",
-                    QMessageBox.Yes | QMessageBox.No,
-                    QMessageBox.Yes,
+    def _rehab_done_today(self, today_str: str) -> bool:
+        try:
+            pid = self._resolve_patient_id(self.current_patient_id)
+            with self.unified_db.connect() as conn:
+                row = conn.fetchone(
+                    "SELECT status FROM rehab_sessions WHERE patient_id = ? AND local_date = ? AND status = 'camera_verified_completed'",
+                    (pid, today_str),
                 )
-                if reply == QMessageBox.Yes:
-                    self._on_start_routine_mode()
+            return bool(row)
+        except Exception:
+            logger.warning("Could not read today's rehab status for the reminder", exc_info=True)
+            return False
+
+    @staticmethod
+    def _speak_reminder(text: str) -> None:
+        """Chime + Vietnamese sentence through the speaker (same path as the medication reminder)."""
+        try:
+            from features.voice_assistant.voice_ai.audio.tts_player import get_tts_coordinator
+
+            get_tts_coordinator().speak("\a" + text)
+        except Exception:
+            logger.exception("Rehab reminder could not be spoken")
 
     def _on_start_exercise(self, expected_plan=None) -> None:
         """Start rehabilitation exercise."""
