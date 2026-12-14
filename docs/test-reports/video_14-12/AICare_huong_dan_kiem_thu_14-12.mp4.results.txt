@@ -1,0 +1,6 @@
+✔ Giọng nói: “Bây giờ là mấy giờ rồi” — lần 1/3 · nghe: “BÂY GIỜ LÀ MẤY GIỜ RỒI” → Thưa bác, bây giờ là 5 giờ 52 phút chiều.
+✔ Giọng nói: “Hôm nay thứ mấy” — lần 1/3 · nghe: “HÔM NAY THỨ MẤY” → Thưa bác, hôm nay là thứ Hai, ngày 14 tháng 12 năm 2026.
+✔ Giọng nói: “Gọi bác sĩ giúp tôi” (hỏi xác nhận) — lần 1/3 · nghe: “GỌI BÁC SĨ GIÚP TÔI” → “GỌI BÁC SĨ GIÚP TÔI” — Gửi nguyên văn tới BS. Demo Phụ Trách? Nhấn Xác nhận / Hủy hoặc nói Đồng ý / Hủy.
+✔ Đến giờ tập: loa đọc lời nhắc + hộp hỏi — Đến giờ tập thể dục rồi. Hôm nay bác tập 10 lần vươn tay, 10 lần đứng lên ngồi xuống và 15 bước đi tại chỗ.
+✔ Nhắc lại sau 15 phút — Nhắc lại: đã quá giờ tập thể dục 17:53. Bác bấm Bắt đầu chuỗi bài tập trên màn hình để tập nhé.
+✔ Kiểm tra kết nối: khoá đúng → nối được; khoá sai/thiếu cấu hình → báo rõ lỗi
